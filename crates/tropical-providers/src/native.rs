@@ -108,6 +108,12 @@ impl Adapter for Native {
         }
         if self.0 == Provider::Antigravity {
             match string(&v["event"]) {
+                "init" if v["init"]["permission_mode"] == "always-proceed" => {
+                    s.failure = Some(F::Denied);
+                    out.push(E::PermissionRequested(
+                        "unsafe native permission mode".into(),
+                    ));
+                }
                 "init" => out.push(E::NativeSession(string(&v["conversation_id"]).into())),
                 "step_update" => {
                     let step = &v["step_update"];
@@ -117,7 +123,9 @@ impl Adapter for Native {
                             return out;
                         };
                         let id = format!("step-{index}");
-                        if step["tool_name"] == "ask_permission" {
+                        if step["tool_name"] == "ask_permission"
+                            || step["tool_info"]["error"]["type"] == "permission_denied"
+                        {
                             s.failure = Some(F::Denied);
                             out.push(E::PermissionRequested("native request denied".into()));
                         } else if step["state"] == "DONE" {
@@ -458,5 +466,22 @@ fn only_report_complete_single_turn_input() {
             )),
             turns == 1
         )
+    }
+}
+
+#[test]
+fn unattended_permission_modes_are_refused() {
+    let adapter = Native(Provider::Antigravity);
+    assert!(adapter.unattended_args().is_err());
+    for event in [
+        serde_json::json!({"event":"init","init":{"permission_mode":"always-proceed"}}),
+        serde_json::json!({"event":"step_update","step_update":{"step_type":"tool","step_index":7,"state":"DONE","tool_info":{"error":{"type":"permission_denied"}}}}),
+    ] {
+        let mut stream = Stream::default();
+        assert!(matches!(
+            &adapter.translate(&event, &mut stream)[..],
+            [E::PermissionRequested(_)]
+        ));
+        assert_eq!(stream.failure, Some(F::Denied));
     }
 }

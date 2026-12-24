@@ -53,6 +53,9 @@ if mode in ("sequence","interrupt_sequence"):
     assert n==value+1
     if n>1:
         assert state["observations"]["checkpoint"]
+        if mode=="sequence":
+            with open(os.environ["SIZES"],"a") as record:
+                print(len(prompt.encode()),file=record)
         memory=state["memory"]
         for category in ("instructions","architecture","completed","outstanding","decisions",
                          "failed_approaches","references","verification"):

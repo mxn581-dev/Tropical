@@ -113,6 +113,7 @@ async fn command(
         "/help" => u.say(HELP),
         "/new" => {
             *id = None;
+            u.recall(std::iter::empty());
             *provider = None;
             u.model = None;
             u.active = "no active provider".into();
@@ -221,7 +222,11 @@ async fn command(
         }
         "/usage" => {
             if !arg.is_empty() {
-                u.say(super::native_usage(p, arg.parse().map_err(anyhow::Error::msg)?).await?);
+                let name = arg.parse().map_err(anyhow::Error::msg)?;
+                let summary = super::native_usage(p, name).await?;
+                if name == Provider::Qwen {
+                    u.say(summary)
+                }
                 metadata(u, p)?;
             }
             u.say(super::local_usage(p, &db, *id)?)
@@ -241,7 +246,12 @@ async fn command(
             u.last_answer.clear();
             u.usage = "Session usage unknown".into();
             u.active = "no active provider".into();
-            for r in db.tail(s.id)? {
+            let tail = db.tail(s.id)?;
+            u.recall(tail.iter().filter_map(|r| match &r.event {
+                Event::UserMessage(text) => Some(text.clone()),
+                _ => None,
+            }));
+            for r in tail {
                 if matches!(r.event, Event::TaskCompleted) {
                     u.say("@ Previous turn completed")
                 } else {
@@ -389,6 +399,11 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
             match outcome {
                 Ok(value) => {
                     id = Some(value);
+                    if provider.is_some() && open(&p)?.get(id)?.provider != provider {
+                        // The original explicit choice exhausted during this turn.
+                        provider = None;
+                        u.model = None;
+                    }
                     u.mood = Mood::Success;
                     u.say(format!("@ session {value}"))
                 }

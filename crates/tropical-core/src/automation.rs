@@ -110,6 +110,9 @@ impl Automation {
                 if ok { "passed" } else { "failed" }
             ))
         }
+        if reports.is_empty() {
+            reports.push("no checks requested".into());
+        }
         (
             passed,
             format!(

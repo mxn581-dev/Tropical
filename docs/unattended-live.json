@@ -1,0 +1,91 @@
+{
+  "version": "0.3.0-dev",
+  "session": "3367af52",
+  "events": [
+    [
+      1798082092,
+      "SessionStarted"
+    ],
+    [
+      1798082092,
+      {
+        "AutomationStarted": {
+          "overnight": false
+        }
+      }
+    ],
+    [
+      1798082092,
+      {
+        "Route": "order [Qwen, Claude, Codex, Antigravity], policy Auto, explicit None, reported headroom and cooldowns {Qwen: 0}"
+      }
+    ],
+    [
+      1798082092,
+      {
+        "Route": "skipped qwen: cooldown"
+      }
+    ],
+    [
+      1798082092,
+      {
+        "Route": "skipped claude: authorization or subscription unconfirmed"
+      }
+    ],
+    [
+      1798082092,
+      {
+        "Route": "selected codex via Auto"
+      }
+    ],
+    [
+      1798082092,
+      {
+        "ProviderChanged": "codex"
+      }
+    ],
+    [
+      1798082097,
+      {
+        "UsageUpdated": {
+          "input": 9270,
+          "output": 41
+        }
+      }
+    ],
+    [
+      1798082098,
+      {
+        "FileModified": "helper.py"
+      }
+    ],
+    [
+      1798082098,
+      {
+        "Verification": "1 proposed files \u00b7 Changed passed, Nonempty passed, NoTrailingSpace passed"
+      }
+    ],
+    [
+      1798082098,
+      {
+        "CheckpointCreated": "52e2b23fd8b1974c94340f1a5dca58ab6e93a6d5083f7a98f84a69cb9a95f3cd"
+      }
+    ],
+    [
+      1798082098,
+      "TaskCompleted"
+    ],
+    [
+      1798082098,
+      {
+        "CheckpointCreated": "52e2b23fd8b1974c94340f1a5dca58ab6e93a6d5083f7a98f84a69cb9a95f3cd"
+      }
+    ],
+    [
+      1798082116,
+      {
+        "Applied": "helper.py"
+      }
+    ]
+  ]
+}

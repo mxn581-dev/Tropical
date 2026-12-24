@@ -213,13 +213,19 @@ pub async fn run(
     };
     let initial_runs = state.runs.len();
     let unattended = state.autonomous.is_some();
+    let mut verification = None;
     let outcome = drive(
         p,
         req,
         cancel,
         &mut db,
         &mut state,
-        &mut report,
+        &mut |id, event| {
+            if let E::Verification(result) = event {
+                verification = Some(result.clone());
+            }
+            report(id, event)
+        },
         &mut limits,
     )
     .await;
@@ -231,8 +237,11 @@ pub async fn run(
             Ok(_) => "complete".into(),
             Err(e) => format!("stopped · {}", clean(&e.to_string())),
         };
+        let verification = verification
+            .as_deref()
+            .unwrap_or("no verification this invocation");
         let summary = E::CompletionReport(format!(
-            "{} · {status} · {} attempts · {switches} switches · {retries} retries · {}s · {} proposals · review with tropical diff {} · resume with tropical resume {}",
+            "{} · {status} · {} attempts · {switches} switches · {retries} retries · {}s · {verification} · {} proposals · review with tropical diff {} · resume with tropical resume {}",
             state.id,
             runs.len(),
             started.elapsed().as_secs(),
@@ -403,6 +412,7 @@ async fn drive(
             }
         };
         let uncertain = !state.active.is_empty()
+            || (auto.is_some() && stream.failure == Some(Failure::Denied))
             || matches!(
                 stream.failure,
                 Some(

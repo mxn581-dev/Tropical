@@ -201,6 +201,11 @@ impl Terminal {
     }
 }
 impl Screen {
+    pub fn recall(&mut self, messages: impl Iterator<Item = String>) {
+        self.history = messages.take(200).collect();
+        self.index = self.history.len();
+        self.draft.clear();
+    }
     fn vertical(&mut self, up: bool) {
         let start = self.input[..self.cursor].rfind('\n').map_or(0, |n| n + 1);
         let col = self.input[start..self.cursor].chars().count();

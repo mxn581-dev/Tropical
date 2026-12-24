@@ -354,7 +354,7 @@ class Handoff(unittest.TestCase):
 
     def test_long_session(self):
         import statistics
-        self.env.update(FAKE_codex="sequence",FAKE_claude="sequence")
+        self.env.update(FAKE_codex="sequence",FAKE_claude="sequence",SIZES=str(self.bin/"sizes"))
         self.config.write_text(self.config.read_text().replace("constraints = []",'constraints = ["integers only"]'))
         self.answer.write_text("answer = 0\n")
         self.call("run","--provider","claude","step 1")
@@ -364,7 +364,7 @@ class Handoff(unittest.TestCase):
                            ("failure","failed_approaches"),("reference","references"),
                            ("test","verification"),("implementation","implementation")):
             self.call("note",sid,key,"anchor "+target)
-        latency,sizes=[],[]
+        latency=[]
         for n in range(2,52):
             provider="codex" if n%2==0 else "claude"
             args=["resume",sid,"--provider",provider,"--message",f"step {n}"]
@@ -380,7 +380,6 @@ class Handoff(unittest.TestCase):
             if n%11==0:
                 self.call("compact",sid)
             package=self.call("handoff",sid).strip()
-            sizes.append(len(package.encode()))
             payload=json.loads(package.split("\n",1)[1])
             self.assertEqual(payload["selected_files_at_checkpoint"]["answer.py"],f"answer = {n}\n")
         doc=json.loads(self.call("export",sid))
@@ -391,6 +390,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(events.count("SessionInterrupted"),5)
         self.assertTrue(doc["state"]["context"]["archive"])
         self.assertEqual(self.answer.read_text(),"answer = 0\n")
+        sizes=[int(v) for v in Path(self.env["SIZES"]).read_text().splitlines()]
+        self.assertEqual(len(sizes),50)
         self.assertLess(max(sizes),12000)
         print(f"50 transfers, 5 interruptions, {len(events)} events, handoff median/max {statistics.median(sizes)}/{max(sizes)} B, resume median/p95 {statistics.median(latency):.1f}/{sorted(latency)[47]:.1f} ms")
 
@@ -425,7 +426,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(right["files"]["base"]["answer.py"],"answer = 7\n")
         self.call("export",right["id"],ok=False)
         db=self.config.with_name("sessions.sqlite")
-        subprocess.run([sys.executable,"-c","import os,sys,sqlite3; c=sqlite3.connect(sys.argv[1]); c.execute('BEGIN IMMEDIATE'); c.execute('UPDATE sessions SET state=NULL'); os._exit(77)",str(db)],check=False)
+        crash=subprocess.run([sys.executable,"-c","import os,sys,sqlite3; c=sqlite3.connect(sys.argv[1]); c.execute('BEGIN IMMEDIATE'); c.execute('UPDATE sessions SET state=NULL'); os._exit(77)",str(db)],check=False)
+        self.assertEqual(crash.returncode,77)
         with sqlite3.connect(db) as conn:
             self.assertEqual(conn.execute("pragma integrity_check").fetchone(),("ok",))
         self.assertEqual(json.loads(self.call("export"))["state"],left)

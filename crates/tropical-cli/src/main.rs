@@ -29,7 +29,7 @@ enum Action {
     Config,
     /// Print Tropical version
     Version,
-    /// Show the latest session and number of proposed changes
+    /// Show the latest session, resources and eligibility
     Status {
         /// Explicitly query supported native account reports
         #[arg(long)]
@@ -265,14 +265,9 @@ async fn main() -> Result<()> {
                 (claude, Provider::Claude),
                 (antigravity, Provider::Antigravity),
             ] {
-                if request {
-                    match native_usage(&p, provider).await {
-                        Ok(summary) => println!("{summary}"),
-                        Err(_) => {
-                            failed = true;
-                            eprintln!("{provider} · native report unavailable");
-                        }
-                    }
+                if request && native_usage(&p, provider).await.is_err() {
+                    failed = true;
+                    eprintln!("{provider} · native report unavailable");
                 }
             }
             let db = open(&p)?;
@@ -377,6 +372,12 @@ fn local_usage(p: &Project, db: &Store, id: Option<Uuid>) -> Result<String> {
     let mut lines =
         vec!["# Resources · local history (Unix seconds) · native reports cached 5 min".into()];
     let c = &p.config;
+    if let Some(s) = &state {
+        lines.push(format!(
+            "Routing for session {} · {:?}",
+            s.id, c.router.mode
+        ));
+    }
     for v in ALL {
         let h = health.remove(&v).unwrap_or_default();
         let installed = tropical_providers::locate(v).is_some();
@@ -392,6 +393,10 @@ fn local_usage(p: &Project, db: &Store, id: Option<Uuid>) -> Result<String> {
             "cooldown"
         } else if h.account.as_ref().is_some_and(|a| !a.2) {
             "subscription unconfirmed"
+        } else if state.as_ref().is_some_and(|s| s.autonomous.is_some())
+            && (!c.automation.providers.contains(&v) || !tropical_providers::supports_unattended(v))
+        {
+            "outside unattended policy"
         } else if state.as_ref().is_some_and(|s| !engine::may_share(c, s, v)) {
             "sharing blocked"
         } else if !c.router.priority.contains(&v)
