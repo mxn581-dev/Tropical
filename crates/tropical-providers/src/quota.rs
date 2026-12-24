@@ -36,7 +36,7 @@ fn windows(v: &Value) -> Result<Vec<Window>> {
     let mut out = vec![];
     for key in ["primary", "secondary"] {
         let w = &bucket[key];
-        if let Some(used) = w["usedPercent"].as_u64() {
+        if let Some(used) = w["usedPercent"].as_u64().filter(|n| *n <= 100) {
             out.push(Window {
                 used,
                 minutes: w["windowDurationMins"].as_u64(),
@@ -124,10 +124,22 @@ pub(crate) async fn agy_usage(path: &std::path::Path) -> Result<Value> {
         &probe(path, &["usage", "--json"], false).await?,
     )?)
 }
-pub(crate) fn individual(v: &Value) -> bool {
-    v["command"]["data"]["description"]
+pub(crate) async fn agy_signed_in(path: &std::path::Path) -> Result<()> {
+    // Only exit status matters. Native output may include an account identifier.
+    probe(path, &["login", "--status"], false).await.map(|_| ())
+}
+pub(crate) fn tier(v: &Value) -> &'static str {
+    let description = v["command"]["data"]["description"]
         .as_str()
-        .is_some_and(|s| s.to_ascii_lowercase().contains("individual tier"))
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match description.as_str() {
+        "google ai pro" | "google ai pro tier" => "Google AI Pro",
+        "google ai ultra" | "google ai ultra tier" => "Google AI Ultra",
+        s if s.contains("individual tier") => "Individual",
+        _ => "unknown",
+    }
 }
 fn agy_windows(v: &Value) -> Result<String> {
     let data = &v["command"]["data"];
@@ -153,21 +165,19 @@ fn agy_windows(v: &Value) -> Result<String> {
                 64,
             );
             lines.push(format!(
-                "{group} · {} · {remaining} remaining · reset {reset}",
-                label(&b["window"])
+                "{group} · {} · {remaining} remaining · {} used · reset {reset}",
+                label(&b["window"]),
+                b["remaining_fraction"]
+                    .as_f64()
+                    .filter(|v| (0.0..=1.0).contains(v))
+                    .map(|n| format!("{:.1}%", 100.0 * (1.0 - n)))
+                    .unwrap_or("unknown".into())
             ));
         }
     }
     ensure!(!lines.is_empty(), "no visible Antigravity windows");
-    let tier = if individual(v) {
-        "Individual"
-    } else {
-        "unknown"
-    };
-    Ok(format!(
-        "antigravity · tier {tier} · auth unknown\n{}",
-        lines.join("\n")
-    ))
+    let tier = tier(v);
+    Ok(format!("antigravity · tier {tier}\n{}", lines.join("\n")))
 }
 pub async fn antigravity_report(report: &str) -> Result<String> {
     let exe = locate(Provider::Antigravity).context("agy missing")?;
@@ -176,7 +186,15 @@ pub async fn antigravity_report(report: &str) -> Result<String> {
             &tropical_core::clean(&probe(&exe, &["models"], false).await?),
             4096,
         )),
-        "usage" => agy_windows(&agy_usage(&exe).await?),
+        "usage" => {
+            let auth = if agy_signed_in(&exe).await.is_ok() {
+                "signed in"
+            } else {
+                "unknown"
+            };
+            let report = agy_windows(&agy_usage(&exe).await?)?;
+            Ok(format!("auth {auth} · {report}"))
+        }
         _ => bail!("unsupported native report"),
     }
 }

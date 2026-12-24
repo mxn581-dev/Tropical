@@ -1,0 +1,120 @@
+{
+  "version": "0.2.0",
+  "session": "d2e80099",
+  "task_count": 1,
+  "events": [
+    [
+      1798081339,
+      "SessionStarted"
+    ],
+    [
+      1798081339,
+      {
+        "Route": "order [Qwen, Claude, Codex, Antigravity], policy Auto, explicit None, reported headroom and cooldowns {Codex: 71}"
+      }
+    ],
+    [
+      1798081339,
+      {
+        "Route": "selected qwen via Auto"
+      }
+    ],
+    [
+      1798081339,
+      {
+        "ProviderChanged": "qwen"
+      }
+    ],
+    [
+      1798081341,
+      {
+        "Model": "qwen4-max"
+      }
+    ],
+    [
+      1798081343,
+      {
+        "UsageUpdated": {
+          "input": 0,
+          "output": 0
+        }
+      }
+    ],
+    [
+      1798081343,
+      {
+        "QuotaExhausted": {
+          "kind": "Weekly",
+          "reset": null
+        }
+      }
+    ],
+    [
+      1798081343,
+      {
+        "TaskFailed": "Weekly"
+      }
+    ],
+    [
+      1798081343,
+      {
+        "CheckpointCreated": "3eb6f99b8d64d06a5f2a096d397434f7840b638ab76b7f69b72083c07e99562b"
+      }
+    ],
+    [
+      1798081343,
+      {
+        "Route": "order [Qwen, Claude, Codex, Antigravity], policy Auto, explicit None, reported headroom and cooldowns {Codex: 71, Qwen: 0}"
+      }
+    ],
+    [
+      1798081343,
+      {
+        "Route": "skipped qwen: already tried"
+      }
+    ],
+    [
+      1798081343,
+      {
+        "Route": "selected claude via Auto"
+      }
+    ],
+    [
+      1798081344,
+      {
+        "ProviderChanged": "claude"
+      }
+    ],
+    [
+      1798081344,
+      {
+        "Model": "claude-opus-5-5"
+      }
+    ],
+    [
+      1798081346,
+      {
+        "UsageUpdated": {
+          "input": 2,
+          "output": 36
+        }
+      }
+    ],
+    [
+      1798081347,
+      {
+        "FileModified": "helper.py"
+      }
+    ],
+    [
+      1798081347,
+      "TaskCompleted"
+    ],
+    [
+      1798081365,
+      {
+        "Applied": "helper.py"
+      }
+    ]
+  ]
+}

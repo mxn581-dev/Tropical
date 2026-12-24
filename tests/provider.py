@@ -15,8 +15,10 @@ if "auth" in sys.argv:
 if "--version" in sys.argv:
     print("fixture 1.0")
     sys.exit()
+if sys.argv[1:]==["login","--status"]:
+    sys.exit(int(os.getenv("AGY_LOGGED_OUT","0")))
 if sys.argv[1:]==["usage","--json"]:
-    send(command={"data":{"description":os.getenv("AGY_TIER","Example paid tier"),"groups":[{"name":"Example models","buckets":[
+    send(command={"data":{"description":os.getenv("AGY_TIER","Google AI Pro tier"),"groups":[{"name":"Example models","buckets":[
         {"remaining_fraction":0.75,"window":"5h","reset_time":"2099-01-01T00:00:00Z"},
         {"remaining_fraction":0.5,"window":"weekly"}]}]}})
     sys.exit()

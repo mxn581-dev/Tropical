@@ -223,6 +223,25 @@ class Handoff(unittest.TestCase):
         self.call("run","--provider","antigravity","explain",ok=False)
         self.assertFalse(json.loads(self.call("export"))["state"]["runs"])
 
+    def test_unknown_antigravity_login_or_billing(self):
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        for tier,logout in [("Unknown", "0"), ("Google AI Pro tier","1"), ("Upgrade to Google AI Pro","0")]:
+            self.env.update(AGY_TIER=tier,AGY_LOGGED_OUT=logout)
+            self.call("run","--provider","antigravity","explain",ok=False)
+            self.assertFalse(json.loads(self.call("export"))["state"]["runs"])
+
+    def test_weekly_auto_and_next_session(self):
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        self.env.update(FAKE_qwen="weekly",FAKE_claude="ok")
+        self.call("route","qwen")
+        self.call("route","auto")
+        for expected in (["qwen","claude"],["claude"]):
+            self.call("run","double")
+            doc=json.loads(self.call("export"))
+            self.assertEqual(doc["state"]["runs"],expected)
+            self.assertNotIn("PRIVATE",str(doc))
+            self.assertIn("exhaustion recorded",self.call("usage"))
+
     def test_filtered_usage(self):
         output=self.call("usage","--claude","--codex","--antigravity")
         for text in ("plan pro","plan plus","weekly","5h","reset unknown","50.0%"):

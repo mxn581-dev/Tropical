@@ -176,9 +176,10 @@ pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<
         }
         Provider::Antigravity => {
             // agy documents that usage is unavailable with Gemini API key auth.
+            quota::agy_signed_in(path).await?;
             let v = quota::agy_usage(path).await?;
             anyhow::ensure!(
-                !quota::individual(&v)
+                matches!(quota::tier(&v), "Google AI Pro" | "Google AI Ultra")
                     && v["command"]["data"]["groups"]
                         .as_array()
                         .is_some_and(|groups| !groups.is_empty()),
