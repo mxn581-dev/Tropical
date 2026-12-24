@@ -18,6 +18,15 @@ pub struct Files {
 }
 fn checked(root: &Path, name: &str, c: &Config) -> Result<PathBuf> {
     let lower = name.to_ascii_lowercase();
+    for segment in lower.split('/') {
+        let stem = segment.split('.').next().unwrap_or("");
+        ensure!(
+            !matches!(stem, "con" | "aux" | "prn" | "nul")
+                && !stem.starts_with("com1")
+                && !stem.starts_with("lpt1"),
+            "reserved name"
+        );
+    }
     ensure!(
         !name.is_empty()
             && name.len() <= 240
@@ -73,6 +82,10 @@ fn checked(root: &Path, name: &str, c: &Config) -> Result<PathBuf> {
     }
     Ok(path)
 }
+fn valid(data: &str) -> bool {
+    let lf = data.replace("\r\n", "\n");
+    clean(&lf) == lf
+}
 fn read(path: &Path) -> Result<Option<String>> {
     if !path.try_exists()? {
         return Ok(None);
@@ -83,7 +96,7 @@ fn read(path: &Path) -> Result<Option<String>> {
         .take(32769)
         .read_to_string(&mut data)?;
     ensure!(
-        data.len() <= 32768 && clean(&data) == data,
+        data.len() <= 32768 && valid(&data),
         "file exceeds 32 KiB or contains restricted content"
     );
     Ok(Some(data))
@@ -124,17 +137,7 @@ impl Files {
         }
         snap.git = git(root, &["rev-parse", "--verify", "HEAD"], &[]);
         if !c.files.is_empty() {
-            snap.git += &git(
-                root,
-                &[
-                    "status",
-                    "--porcelain=v1",
-                    "--no-renames",
-                    "--ignore-submodules=all",
-                    "--",
-                ],
-                &c.files,
-            )
+            snap.git += &git(root, &["ls-files", "--stage", "--"], &c.files)
         }
         Ok(snap)
     }
@@ -175,7 +178,7 @@ impl Files {
             let changes: BTreeMap<String, String> = serde_json::from_value(files.clone())?;
             for (name, data) in changes {
                 ensure!(
-                    self.base.contains_key(&name) && data.len() <= 32768 && clean(&data) == data,
+                    self.base.contains_key(&name) && data.len() <= 32768 && valid(&data),
                     "invalid proposed edit"
                 );
                 updates.insert(name, data);
@@ -229,5 +232,38 @@ impl Files {
             temp.persist_noclobber(path)?;
         }
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_and_windows_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let c = Config::default();
+        for name in [
+            "../outside",
+            "private.rs",
+            "auth.json",
+            ".hidden",
+            "a//b",
+            "C:/a",
+            "NUL",
+            "a\\b",
+            "x.pem",
+        ] {
+            assert!(checked(&root, name, &c).is_err(), "{name}")
+        }
+        assert!(valid("line\r\n"));
+        assert!(!valid("line\x1b"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn link_escape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        std::os::unix::fs::symlink("/tmp", root.join("link")).unwrap();
+        assert!(checked(&root, "link/a", &Config::default()).is_err());
     }
 }

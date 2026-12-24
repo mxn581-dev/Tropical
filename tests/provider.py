@@ -12,25 +12,36 @@ if "--version" in sys.argv:
 prompt = sys.stdin.read()
 name = Path(sys.argv[0]).stem
 mode = os.getenv("FAKE_" + name, "ok")
+def pause():
+    Path(os.environ["MARKER"]).write_text(str(os.getpid()))
+    time.sleep(60)
+if mode == "pause":
+    pause()
+if mode == "proposal":
+    send(type="item.completed",item=dict(type="agent_message",text=json.dumps({"tropical_files":{"answer.py":"answer = 42\n"}})))
+    send(type="turn.completed")
+    sys.exit()
 if mode == "hang":
     time.sleep(60)
 if mode == "malformed":
     print("{oops")
     sys.exit()
 if mode == "crash":
-    os.abort()
+    os.kill(os.getpid(),9)
 if mode == "permission":
     send(type="permission_request")
     sys.exit(1)
 if mode == "partial":
     send(type="item.completed", item=dict(type="agent_message", text="partial"))
     sys.exit(1)
-if mode in ("quota", "network", "rate", "edit", "interrupted"):
-    if mode in ("edit", "interrupted"):
+if mode in ("checkpoint","quota", "network", "rate", "edit", "interrupted"):
+    if mode in ("checkpoint","edit", "interrupted"):
         send(type="item.started", item=dict(id="edit", type="file_change"))
         Path("answer.py").write_text("answer = 41\n")
-        if mode == "edit":
+        if mode in ("edit","checkpoint"):
             send(type="item.completed", item=dict(id="edit", type="file_change",changes=[{"path":"answer.py"}]))
+    if mode == "checkpoint":
+        pause()
     send(type="turn.failed", error={"code":{"network":"network_error","rate":"rate_limit_exceeded"}.get(mode,"usage_limit_reached")})
     sys.exit(1)
 if mode == "finish":

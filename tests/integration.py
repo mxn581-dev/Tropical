@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import time
 
 BINARY = Path(os.environ.get("TROPICAL_BIN", "target/debug/tropical")).resolve()
 
@@ -30,6 +31,7 @@ class Handoff(unittest.TestCase):
             fixture.chmod(0o755)
         # No user PATH, credentials, or live agents.
         self.env = dict(PATH=str(self.bin)+":/usr/bin:/bin", HOME=str(root), FAKE_codex="edit", FAKE_claude="finish")
+        self.env.update(TMPDIR=str(root))
         self.call("init")
         self.config = next(root.glob(".tropical/*/config.toml"))
         self.config.write_text(self.config.read_text().replace('files = []','files = ["answer.py"]').replace(
@@ -72,7 +74,7 @@ class Handoff(unittest.TestCase):
         self.call("resume",ok=False)
 
     def test_failure_classes(self):
-        for mode in ("rate","network","malformed","permission","partial","hang"):
+        for mode in ("rate","network","malformed","permission","partial","crash","hang"):
             with self.subTest(mode=mode):
                 self.env.update(FAKE_codex=mode)
                 state=self.start(False)["state"]
@@ -93,6 +95,48 @@ class Handoff(unittest.TestCase):
         for provider in ("qwen","antigravity"):
             self.call("run","--provider",provider,"explain")
             self.assertIn("complete",self.call("status"))
+
+    def kill_at(self,first,second):
+        marker=self.bin/"waiting"
+        self.env.update(FAKE_codex=first,FAKE_claude=second,MARKER=str(marker))
+        with subprocess.Popen([BINARY,"run","--provider","codex","make it 42"],
+                env=self.env,cwd=self.repo,stdout=subprocess.DEVNULL) as child:
+            try:
+                for _ in range(120):
+                    if marker.exists() and "41" in self.call("diff"):
+                        break
+                    time.sleep(.02)
+                else:
+                    self.fail("missing checkpoint")
+                self.call("run","another",ok=False)
+            finally:
+                child.kill()
+                child.wait()
+        self.call("resume",ok=False)
+        state=json.loads(self.call("export"))["state"]
+        self.assertEqual(state["status"],"interrupted")
+        self.assertEqual(state["files"]["proposed"]["answer.py"],"answer = 41\n")
+        self.env.update(FAKE_claude="ok")
+        self.call("resume","--reviewed","--provider","claude")
+        self.assertEqual(self.answer.read_text(),"answer = 40\n")
+
+    def test_kill_after_first_tool(self):
+        self.kill_at("checkpoint","ok")
+
+    def test_kill_second_provider(self):
+        self.kill_at("edit","pause")
+
+    def test_exclusions(self):
+        self.config.write_text(self.config.read_text().replace("answer.py","../outside"))
+        self.call("run","test",ok=False)
+
+    def test_proposal(self):
+        self.env.update(FAKE_codex="proposal")
+        self.assertEqual(self.start()["state"]["files"]["proposed"]["answer.py"],"answer = 42\n")
+
+    def test_missing(self):
+        (self.bin/"codex").unlink()
+        self.assertEqual(self.start(False)["state"]["runs"],[])
 
     def test_no_sharing(self):
         self.config.write_text(self.config.read_text().replace("handoff = true","handoff = false"))

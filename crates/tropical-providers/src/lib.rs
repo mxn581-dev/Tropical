@@ -6,6 +6,7 @@ pub fn locate(p: Provider) -> Option<PathBuf> {
         Provider::Antigravity => "agy".into(),
         _ => p.to_string(),
     } + env::consts::EXE_SUFFIX;
+    let root = env::current_dir().ok()?.canonicalize().ok()?;
     env::split_paths(&env::var_os("PATH")?)
         .filter(|d| d.is_absolute())
         .map(|d| d.join(&name))
@@ -20,7 +21,7 @@ pub fn locate(p: Provider) -> Option<PathBuf> {
                     return false;
                 }
             }
-            f.is_file()
+            f.is_file() && f.canonicalize().is_ok_and(|v| !v.starts_with(&root))
         })
 }
 pub async fn doctor() {
@@ -52,7 +53,7 @@ pub async fn doctor() {
                     .unwrap_or_else(|| "unknown".into());
                 println!(
                     "{p} {} version {version} · auth and quota unknown",
-                    f.display()
+                    tropical_core::clean(&f.display().to_string())
                 );
             } else {
                 println!("{p} missing")

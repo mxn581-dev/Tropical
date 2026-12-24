@@ -211,6 +211,10 @@ pub async fn run(
             if let E::AssistantMessage(text) = &event {
                 response.push_str(text)
             }
+            if matches!(event, E::ToolCompleted(_)) {
+                // Snapshot finished writes in the same transaction as the tool result.
+                state.files.collect(scratch.path(), config, "")?;
+            }
             db.append(&mut state, event.clone())?;
             report(&event);
             Ok(())

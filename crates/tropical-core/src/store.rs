@@ -158,7 +158,10 @@ impl Store {
         };
         let id = state.id.to_string();
         let tx = self.0.transaction()?;
-        tx.execute("INSERT INTO sessions VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET changed=?2,state=?3",params![id,record.at,serde_json::to_string(state)?])?;
+        let changed = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_micros() as u64;
+        tx.execute("INSERT INTO sessions VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET changed=?2,state=?3",params![id,changed,serde_json::to_string(state)?])?;
         tx.execute(
             "INSERT INTO history(session,record) VALUES(?,?)",
             params![id, serde_json::to_string(&record)?],
@@ -217,7 +220,7 @@ impl Store {
     }
     pub fn prune(&self, days: u32) -> Result<()> {
         if days > 0 {
-            self.0.execute("DELETE FROM sessions WHERE changed<? AND state->>'status'='complete' AND state->'files'->'proposed'='{}'",[now().saturating_sub(u64::from(days)*86400)])?;
+            self.0.execute("DELETE FROM sessions WHERE changed<? AND state->>'status'='complete' AND state->'files'->'proposed'='{}'",[now().saturating_sub(u64::from(days)*86400)*1_000_000])?;
         }
         Ok(())
     }
@@ -241,4 +244,27 @@ impl Store {
         let name:Option<String>=self.0.query_row("SELECT json_extract(record,'$.event.ProviderChanged') AS provider FROM history WHERE provider IS NOT NULL ORDER BY seq DESC LIMIT 1",[],|r|r.get(0)).optional()?;
         Ok(name.and_then(|s| s.parse().ok()))
     }
+}
+#[test]
+fn retention_and_cooldown() {
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    let mut s = State::default();
+    db.append(&mut s, Event::ProviderChanged(Provider::Claude))
+        .unwrap();
+    db.append(
+        &mut s,
+        Event::QuotaExhausted {
+            kind: Failure::Weekly,
+            reset: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(db.cooldown(Provider::Claude).unwrap(), Some(None));
+    db.append(&mut s, Event::TaskCompleted).unwrap();
+    assert_eq!(db.cooldown(Provider::Claude).unwrap(), None);
+    db.prune(1).unwrap();
+    assert_eq!(db.list().unwrap().len(), 1);
+    db.0.execute("UPDATE sessions SET changed=0", []).unwrap();
+    db.prune(1).unwrap();
+    assert!(db.history(s.id).unwrap().is_empty());
 }

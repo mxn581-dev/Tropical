@@ -42,12 +42,30 @@ pub async fn execute(
         .stderr(Stdio::null());
     #[cfg(unix)]
     command.process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id();
+        // SAFETY: use only async-signal-safe syscalls between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                    || libc::getppid() as u32 != parent
+                {
+                    libc::_exit(125)
+                }
+                Ok(())
+            });
+        }
+    }
     let mut child = command.spawn()?;
+    #[cfg(windows)]
+    let group = contain(&child)?;
+    #[cfg(unix)]
     let pid = child.id().unwrap_or_default();
     let mut stdin = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap().take(8 * 1024 * 1024));
     let input = adapter.input(job.prompt);
-    let writer = tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
+    let mut writer = tokio::spawn(async move { stdin.write_all(input.as_bytes()).await });
     let mut stream = Stream::default();
     let work = async {
         let mut buf = Vec::new();
@@ -77,13 +95,16 @@ pub async fn execute(
                 emit(event)?;
             }
         }
+        let delivered = (&mut writer).await?.is_ok();
         let status = child.wait().await?;
+        if status.code().is_none() {
+            return Ok(Some(Failure::Crash));
+        }
+        if !delivered && stream.failure.is_none() {
+            return Ok(Some(Failure::Unknown));
+        }
         Ok::<_, anyhow::Error>(if !status.success() {
-            Some(stream.failure.unwrap_or(if status.code().is_none() {
-                Failure::Crash
-            } else {
-                Failure::Unknown
-            }))
+            Some(stream.failure.unwrap_or(Failure::Unknown))
         } else if !stream.completed && stream.failure.is_none() {
             Some(Failure::Unknown)
         } else {
@@ -104,12 +125,7 @@ pub async fn execute(
         }
     }
     #[cfg(windows)]
-    if child.id().is_some() {
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output()
-            .await;
-    }
+    drop(group);
     let _ = child.kill().await;
     stream.failure = result?;
     Ok(stream)
@@ -139,4 +155,40 @@ async fn hangs_are_bounded() {
         execute(&Hang, job, |_| Ok(())).await.unwrap().failure,
         Some(Failure::Timeout)
     );
+}
+
+#[cfg(windows)]
+fn contain(child: &tokio::process::Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::{
+        io,
+        mem::size_of,
+        os::windows::io::{FromRawHandle, OwnedHandle},
+        ptr,
+    };
+    use windows_sys::Win32::System::JobObjects::*;
+    let process = child
+        .raw_handle()
+        .ok_or_else(|| io::Error::other("missing process handle"))?;
+    // SAFETY: CreateJobObject returns a new owned handle. SetInformation reads
+    // the typed structure during this call. The child handle is borrowed.
+    unsafe {
+        let raw = CreateJobObjectW(ptr::null(), ptr::null());
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let owner = OwnedHandle::from_raw_handle(raw);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            ptr::from_ref(&limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, process) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(owner)
+    }
 }
