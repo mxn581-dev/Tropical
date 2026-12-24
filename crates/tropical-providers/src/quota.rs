@@ -50,7 +50,7 @@ fn windows(v: &Value) -> Result<Vec<Window>> {
     Ok(out)
 }
 
-pub async fn codex_usage() -> Result<(String, Vec<Window>)> {
+pub async fn codex_usage() -> Result<(String, Vec<Window>, bool)> {
     let mut command = Command::new(locate(Provider::Codex).context("codex missing")?);
     command
         .args(["app-server", "--stdio"])
@@ -75,7 +75,7 @@ pub async fn codex_usage() -> Result<(String, Vec<Window>)> {
         let plan = label(&a["planType"]);
         let summary = format!("codex · auth {mode} · plan {plan}");
         if mode != "chatgpt" {
-            return Ok::<_, anyhow::Error>((summary, vec![]));
+            return Ok::<_, anyhow::Error>((summary, vec![], false));
         }
         let query = json!({"id":3,"method":"account/rateLimits/read"});
         sink.write_all(format!("{query}\n").as_bytes()).await?;
@@ -83,6 +83,7 @@ pub async fn codex_usage() -> Result<(String, Vec<Window>)> {
         Ok((
             summary,
             report.and_then(|r| windows(&r)).unwrap_or_default(),
+            true,
         ))
     };
     let result = timeout(Duration::from_secs(10), request).await;
@@ -179,6 +180,22 @@ fn agy_windows(v: &Value) -> Result<String> {
     let tier = tier(v);
     Ok(format!("antigravity · tier {tier}\n{}", lines.join("\n")))
 }
+pub async fn agy_account(exe: &std::path::Path) -> Result<(String, bool)> {
+    let status = agy_signed_in(exe).await.is_ok();
+    let auth = if status { "signed in" } else { "unknown" };
+    let data = agy_usage(exe).await?;
+    let report = agy_windows(&data)?;
+    Ok((
+        format!("auth {auth} · {report}"),
+        status && subscription(&data),
+    ))
+}
+pub(crate) fn subscription(data: &Value) -> bool {
+    matches!(tier(data), "Google AI Pro" | "Google AI Ultra")
+        && data["command"]["data"]["groups"]
+            .as_array()
+            .is_some_and(|groups| !groups.is_empty())
+}
 pub async fn antigravity_report(report: &str) -> Result<String> {
     let exe = locate(Provider::Antigravity).context("agy missing")?;
     match report {
@@ -186,15 +203,7 @@ pub async fn antigravity_report(report: &str) -> Result<String> {
             &tropical_core::clean(&probe(&exe, &["models"], false).await?),
             4096,
         )),
-        "usage" => {
-            let auth = if agy_signed_in(&exe).await.is_ok() {
-                "signed in"
-            } else {
-                "unknown"
-            };
-            let report = agy_windows(&agy_usage(&exe).await?)?;
-            Ok(format!("auth {auth} · {report}"))
-        }
+        "usage" => Ok(agy_account(&exe).await?.0),
         _ => bail!("unsupported native report"),
     }
 }

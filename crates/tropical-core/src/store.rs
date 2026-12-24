@@ -162,6 +162,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, changed INTEGER, state TEXT);
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY, session TEXT REFERENCES sessions(id) ON DELETE CASCADE, record TEXT);
  CREATE INDEX IF NOT EXISTS history_session ON history(session,seq);
+ CREATE TABLE IF NOT EXISTS accounts(provider TEXT PRIMARY KEY, observed INTEGER, summary TEXT, authorized INTEGER);
  CREATE TABLE IF NOT EXISTS reports(provider TEXT PRIMARY KEY, observed INTEGER, windows TEXT);
  CREATE TABLE IF NOT EXISTS cooldown(provider TEXT PRIMARY KEY, until INTEGER);")?;
         Ok(Self(db))
@@ -451,4 +452,64 @@ fn failed_terminal_batch_rolls_back_cooldown_and_projection() {
     assert_eq!(db.get(None).unwrap().status, "running");
     assert_eq!(s.status, "running");
     assert_eq!(db.cooldown(Provider::Qwen).unwrap(), None);
+}
+
+#[derive(Default)]
+pub struct Health {
+    pub success: Option<u64>,
+    pub failures: Vec<String>,
+    pub model: Option<String>,
+    pub account: Option<(u64, String, bool)>,
+}
+impl Store {
+    pub fn account(&self, p: Provider, summary: &str, authorized: bool) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO accounts VALUES(?,?,?,?)",
+            params![p.to_string(), now(), summary, authorized],
+        )?;
+        Ok(())
+    }
+    pub fn health(&self) -> Result<BTreeMap<Provider, Health>> {
+        let mut result = BTreeMap::<Provider, Health>::new();
+        // Include v0.2 journals without rewriting them. Link by attempt, never by
+        // whichever session happens to be current on the dashboard.
+        let mut stmt=self.0.prepare("
+          WITH events AS MATERIALIZED (
+            SELECT seq, record->>'run' AS attempt, record->>'at' AS stamp,
+            record->>'$.event.ProviderChanged' AS provider, record->>'$.event.Model' AS model,
+            record->>'$.event.TaskFailed' AS failure, record->>'event'='TaskCompleted' AS ok
+            FROM history WHERE record LIKE '%ProviderChanged%' OR record LIKE '%TaskFailed%'
+               OR record LIKE '%TaskCompleted%' OR record LIKE '%\"Model\"%'
+          )
+          SELECT a.provider, b.stamp,b.model,b.failure,b.ok FROM events a JOIN events b ON a.attempt=b.attempt
+          WHERE a.provider IS NOT NULL ORDER BY b.seq DESC")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let Some(provider) = row.get::<_, String>(0)?.parse().ok() else {
+                continue;
+            };
+            let h = result.entry(provider).or_default();
+            let at: u64 = row.get(1)?;
+            if h.model.is_none() {
+                h.model = row.get(2)?;
+            }
+            if h.failures.len() < 3
+                && let Some(f) = row.get::<_, Option<String>>(3)?
+            {
+                h.failures.push(format!("{f} at {at}"));
+            }
+            if row.get::<_, bool>(4)? {
+                h.success.get_or_insert(at);
+            }
+        }
+        let mut stmt=self.0.prepare("SELECT provider, observed,summary,authorized FROM accounts WHERE observed BETWEEN ? AND ?")?;
+        let mut rows = stmt.query(params![now().saturating_sub(300), now()])?;
+        while let Some(row) = rows.next()? {
+            if let Ok(p) = row.get::<_, String>(0)?.parse() {
+                result.entry(p).or_default().account =
+                    Some((row.get(1)?, row.get(2)?, row.get(3)?));
+            }
+        }
+        Ok(result)
+    }
 }

@@ -242,6 +242,15 @@ class Handoff(unittest.TestCase):
             self.assertNotIn("PRIVATE",str(doc))
             self.assertIn("exhaustion recorded",self.call("usage"))
 
+    def test_dashboard(self):
+        self.env.update(FAKE_claude="preview",FAKE_codex="quota")
+        self.start()
+        report=self.call("status","--refresh")
+        for value in ("Native at","plan plus","plan pro","Quota at","last reported model demo","route cooldown","route off","weekly","23% used"):
+            self.assertIn(value,report)
+        self.assertNotIn("@example",report)
+        self.assertIn("plan plus",self.call("status"))
+
     def test_filtered_usage(self):
         output=self.call("usage","--claude","--codex","--antigravity")
         for text in ("plan pro","plan plus","weekly","5h","reset unknown","50.0%"):

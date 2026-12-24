@@ -30,7 +30,11 @@ enum Action {
     /// Print Tropical version
     Version,
     /// Show the latest session and number of proposed changes
-    Status,
+    Status {
+        /// Explicitly query supported native account reports
+        #[arg(long)]
+        refresh: bool,
+    },
     /// Show reported token counts and quota cooldowns
     Usage {
         /// Also ask agy for a native account quota report
@@ -200,13 +204,21 @@ async fn main() -> Result<()> {
                 println!("{line}")
             }
         }
-        Some(Action::Status) => {
+        Some(Action::Status { refresh }) => {
+            if refresh {
+                for v in ALL {
+                    if native_usage(&p, v).await.is_err() {
+                        eprintln!("{v} · native report unavailable");
+                    }
+                }
+            }
             let db = open(&p)?;
             if db.list()?.is_empty() {
                 println!("No sessions yet · tropical init or tropical run");
             } else {
                 println!("{}", db.get(None)?.summary())
             }
+            println!("{}", local_usage(&p, &db, None)?);
         }
         Some(Action::Route { value }) => {
             p.prepare()?;
@@ -240,7 +252,7 @@ async fn main() -> Result<()> {
                 }
             }
             let db = open(&p)?;
-            println!("{}", local_usage(&db, None)?);
+            println!("{}", local_usage(&p, &db, None)?);
             ensure!(!failed, "one or more reports unavailable");
         }
         Some(Action::Export { id }) => {
@@ -299,58 +311,112 @@ async fn main() -> Result<()> {
 
 async fn native_usage(p: &Project, provider: Provider) -> Result<String> {
     use tropical_providers::*;
-    match provider {
-        Provider::Codex => {
-            let (mut summary, windows) = codex_usage().await?;
-            if windows.is_empty() {
-                summary.push_str(" · windows unknown")
-            } else {
-                let db = open(p)?;
-                let _guard = writer(p)?;
-                db.report(provider, &windows)?;
-                for w in windows {
-                    summary.push_str(&format!("\n{}", w.summary()));
-                }
-            }
-            Ok(summary)
-        }
+    if provider == Provider::Qwen {
+        return Ok("qwen · subscription mode requested · auth and plan unknown · use native /usage for statistics".into());
+    }
+    ensure!(
+        !has_api_override(provider),
+        "authentication override blocked"
+    );
+    let path = locate(provider).ok_or_else(|| anyhow::anyhow!("provider missing"))?;
+    let (summary, windows, authorized) = match provider {
+        Provider::Codex => codex_usage().await?,
         Provider::Claude => {
-            let path = locate(provider).ok_or_else(|| anyhow::anyhow!("claude missing"))?;
             let (mode, plan) = claude_status(&path).await?;
-            Ok(format!(
-                "claude · auth {mode} · plan {plan} · see native /usage for limits"
-            ))
+            (
+                format!("claude · auth {mode} · plan {plan} · see native /usage for limits"),
+                vec![],
+                claude_subscription(&mode, &plan),
+            )
         }
-        Provider::Antigravity => antigravity_report("usage").await,
-        Provider::Qwen => {
-            Ok("qwen · auth and plan unknown · use native /usage for statistics".into())
+        Provider::Antigravity => {
+            let (report, authorized) = agy_account(&path).await?;
+            (report, vec![], authorized)
+        }
+        Provider::Qwen => unreachable!(),
+    };
+    let db = open(p)?;
+    let _guard = writer(p)?;
+    let mut report = summary;
+    if !windows.is_empty() {
+        db.report(provider, &windows)?;
+        for w in windows {
+            report.push_str(&format!("\n{}", w.summary()));
         }
     }
+    db.account(provider, &report, authorized)?;
+    Ok(report)
 }
-fn local_usage(db: &Store, id: Option<Uuid>) -> Result<String> {
-    let mut lines = vec![];
+fn local_usage(p: &Project, db: &Store, id: Option<Uuid>) -> Result<String> {
+    let mut health = db.health()?;
+    let state = db.get(id).ok();
+    let mut lines =
+        vec!["# Resources · local history (Unix seconds) · native reports cached 5 min".into()];
+    let c = &p.config;
     for v in ALL {
-        let cooldown = match db.cooldown(v)? {
-            Some(Some(t)) => format!(" · cooldown until {t} Unix"),
+        let h = health.remove(&v).unwrap_or_default();
+        let installed = tropical_providers::locate(v).is_some();
+        let cooldown = db.cooldown(v)?;
+        let access = c.providers.get(&v);
+        let eligibility = if !installed {
+            "missing"
+        } else if !access.is_some_and(|a| a.enabled && a.subscription_confirmed) {
+            "off"
+        } else if tropical_providers::has_api_override(v) {
+            "auth override blocked"
+        } else if cooldown.is_some() || db.headroom(v)? == Some(0) {
+            "cooldown"
+        } else if h.account.as_ref().is_some_and(|a| !a.2) {
+            "subscription unconfirmed"
+        } else if state.as_ref().is_some_and(|s| !engine::may_share(c, s, v)) {
+            "sharing blocked"
+        } else if !c.router.priority.contains(&v)
+            || (c.router.mode == Mode::Manual && c.router.priority.first() != Some(&v))
+        {
+            "outside route"
+        } else {
+            "candidate · preflight required"
+        };
+        let reset = match cooldown {
+            Some(Some(t)) => format!(" · reset {t}"),
             Some(None) => " · reset unknown".into(),
             None => String::new(),
         };
-        lines.push(format!("{v} · {}{cooldown}", db.balance(v)?));
-    }
-    if let Ok(s) = db.get(id) {
-        for (v, windows) in s.windows {
+        let available = if !installed {
+            "missing"
+        } else if cooldown.is_some() || db.headroom(v)? == Some(0) {
+            "unavailable"
+        } else {
+            "installed · service unknown"
+        };
+        lines.push(format!("# {v} · {available} · route {eligibility}"));
+        lines.push(format!(
+            "Local · {}{reset} · last reported model {} · success {} · recent failures {}",
+            db.balance(v)?,
+            h.model.as_deref().unwrap_or("unknown"),
+            h.success.map(|t| t.to_string()).unwrap_or("unknown".into()),
+            if h.failures.is_empty() {
+                "none recorded".into()
+            } else {
+                h.failures.join(", ")
+            }
+        ));
+        if let Some((stamp, report, _)) = h.account {
+            lines.push(format!("Native at {stamp} · {report}"));
+        } else {
+            lines.push("Native · auth and plan unknown".into());
+        }
+        if let Some(windows) = state.as_ref().and_then(|s| s.windows.get(&v)) {
             for w in windows {
                 if w.reset.is_none_or(|t| t > now()) {
-                    lines.push(format!("{v} · session report · {}", w.summary()))
+                    lines.push(format!("Session report · {}", w.summary()));
                 }
             }
         }
-        if s.usage.is_empty() {
-            lines.push("Session tokens unknown".into());
-        }
-        for (v, (input, output)) in s.usage {
-            lines.push(format!("{v} · session tokens {input} in · {output} out"))
+        if let Some((input, output)) = state.as_ref().and_then(|s| s.usage.get(&v)) {
+            lines.push(format!("Session tokens {input} in · {output} out"))
         }
     }
+    lines.push("Unreported windows, weekly use, remaining quota and resets are unknown. /usage NAME or tropical status --refresh queries native reports.".into());
     Ok(lines.join("\n"))
 }

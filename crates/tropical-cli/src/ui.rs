@@ -160,7 +160,7 @@ async fn command(
                 u.say(super::native_usage(p, arg.parse().map_err(anyhow::Error::msg)?).await?);
                 metadata(u, p)?;
             }
-            u.say(super::local_usage(&db, *id)?)
+            u.say(super::local_usage(p, &db, *id)?)
         }
         "/resume" | "/switch" => {
             let s = db.get(if arg.is_empty() {

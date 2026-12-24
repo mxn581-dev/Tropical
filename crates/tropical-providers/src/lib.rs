@@ -148,6 +148,9 @@ pub fn has_api_override(p: Provider) -> bool {
     keys.iter()
         .any(|k| env::var_os(k).is_some_and(|v| !v.is_empty()))
 }
+pub fn claude_subscription(method: &str, plan: &str) -> bool {
+    method == "claude.ai" && matches!(plan, "pro" | "max" | "ultra" | "team" | "enterprise")
+}
 pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<()> {
     anyhow::ensure!(
         !has_api_override(p),
@@ -157,11 +160,7 @@ pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<
         Provider::Claude => {
             let (method, plan) = claude_status(path).await?;
             anyhow::ensure!(
-                method == "claude.ai"
-                    && matches!(
-                        plan.as_str(),
-                        "pro" | "max" | "ultra" | "team" | "enterprise"
-                    ),
+                claude_subscription(&method, &plan),
                 "Claude subscription login not established"
             );
         }
@@ -179,10 +178,7 @@ pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<
             quota::agy_signed_in(path).await?;
             let v = quota::agy_usage(path).await?;
             anyhow::ensure!(
-                matches!(quota::tier(&v), "Google AI Pro" | "Google AI Ultra")
-                    && v["command"]["data"]["groups"]
-                        .as_array()
-                        .is_some_and(|groups| !groups.is_empty()),
+                quota::subscription(&v),
                 "Antigravity subscription not established"
             );
         }
