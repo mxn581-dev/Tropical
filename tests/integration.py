@@ -394,6 +394,42 @@ class Handoff(unittest.TestCase):
         self.assertLess(max(sizes),12000)
         print(f"50 transfers, 5 interruptions, {len(events)} events, handoff median/max {statistics.median(sizes)}/{max(sizes)} B, resume median/p95 {statistics.median(latency):.1f}/{sorted(latency)[47]:.1f} ms")
 
+    def test_model_and_search(self):
+        self.env.update(FAKE_codex="model")
+        args=["run","--provider","codex","--model","fixture-1","Needle"]
+        self.call(*args,ok=False)
+        self.config.write_text(self.config.read_text().replace("[providers.codex]",'[providers.codex]\nmodels=["fixture-1"]'))
+        self.call(*args)
+        self.assertIn("Needle",self.call("sessions","needle"))
+        self.assertNotIn("Needle",self.call("sessions","other"))
+        self.call("run","--provider","claude","--model","fixture-1","test",ok=False)
+
+    def test_concurrent_roots_and_recovery(self):
+        import sqlite3
+        other=self.repo.parent/"other"
+        other.mkdir()
+        (other/"answer.py").write_text("answer = 7\n")
+        def invoke(*args):
+            return subprocess.check_output([BINARY,*args],env=self.env,cwd=other,timeout=8,text=True)
+        invoke("init")
+        other_config=Path(invoke("config").splitlines()[0])
+        other_config.write_text(self.config.read_text())
+        self.env.update(FAKE_codex="proposal")
+        with subprocess.Popen([BINARY,"run","--provider","codex","left"],env=self.env,
+                              cwd=self.repo,stdout=subprocess.DEVNULL) as proc:
+            invoke("run","--provider","codex","right")
+            self.assertEqual(proc.wait(5),0)
+        left=json.loads(self.call("export"))["state"]
+        right=json.loads(invoke("export"))["state"]
+        self.assertEqual((left["objective"],right["objective"]),("left","right"))
+        self.assertEqual(right["files"]["base"]["answer.py"],"answer = 7\n")
+        self.call("export",right["id"],ok=False)
+        db=self.config.with_name("sessions.sqlite")
+        subprocess.run([sys.executable,"-c","import os,sys,sqlite3; c=sqlite3.connect(sys.argv[1]); c.execute('BEGIN IMMEDIATE'); c.execute('UPDATE sessions SET state=NULL'); os._exit(77)",str(db)],check=False)
+        with sqlite3.connect(db) as conn:
+            self.assertEqual(conn.execute("pragma integrity_check").fetchone(),("ok",))
+        self.assertEqual(json.loads(self.call("export"))["state"],left)
+
     def test_terminal_switch(self):
         import pty, select, struct, fcntl, termios
         self.env.update(FAKE_codex="ok",FAKE_claude="preview",TERM="xterm-256color")
@@ -414,6 +450,10 @@ class Handoff(unittest.TestCase):
                     data+=os.read(master,65536)
         try:
             wait_for(b"/help")
+            os.write(master,b"\x10")
+            wait_for(b"Provider and model")
+            os.write(master,b"codex\r")
+            wait_for(b"selected")
             for name in ("antigravity","qwen","claude"):
                 os.write(master,f"/provider {name}\r".encode())
                 wait_for(b"selected")
@@ -430,6 +470,14 @@ class Handoff(unittest.TestCase):
             p=subprocess.Popen([BINARY,"resume"],stdin=slave,stdout=slave,stderr=slave,env=self.env,cwd=self.repo)
             os.close(slave)
             wait_for(b"Previous turn completed")
+            os.write(master,b"\x12")
+            wait_for(b"Session history")
+            os.write(master,b"line1\r")
+            wait_for(b"Session loaded")
+            os.write(master,b"/cont\t\r")
+            wait_for(b"utilization")
+            os.write(master,b"/memory decision keep tests\r")
+            wait_for(b"decisions")
             os.write(master,b"/exit\r")
             self.assertEqual(p.wait(4),0)
         finally:
@@ -438,6 +486,7 @@ class Handoff(unittest.TestCase):
                 p.wait()
         state=json.loads(self.call("export"))["state"]
         self.assertEqual(state["runs"],["claude","codex"])
+        self.assertEqual(state["notes"]["decision"],["keep tests"])
         self.assertEqual(state["objective"],"line1\nline2")
         self.assertEqual(state["current"],"next")
 

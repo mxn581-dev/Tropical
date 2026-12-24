@@ -29,6 +29,7 @@ pub struct Stream {
 pub struct Job<'a> {
     pub exe: &'a Path,
     pub unattended: bool,
+    pub model: Option<&'a str>,
     pub cwd: &'a Path,
     pub prompt: &'a str,
     pub timeout: Duration,
@@ -40,12 +41,17 @@ pub async fn execute(
     mut emit: impl FnMut(Event) -> anyhow::Result<()>,
 ) -> anyhow::Result<Stream> {
     let mut command = Command::new(job.exe);
+    let mut args = if job.unattended {
+        adapter.unattended_args()?
+    } else {
+        adapter.args()
+    };
+    if let Some(model) = job.model {
+        let pos = args.len() - usize::from(args.last() == Some(&"-"));
+        args.splice(pos..pos, ["--model", model]);
+    }
     command
-        .args(if job.unattended {
-            adapter.unattended_args()?
-        } else {
-            adapter.args()
-        })
+        .args(args)
         .current_dir(job.cwd)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -143,6 +149,7 @@ async fn hangs_are_bounded() {
     let job = Job {
         exe: Path::new("/bin/sleep"),
         unattended: false,
+        model: None,
         cwd: Path::new("/tmp"),
         prompt: "",
         cancel,

@@ -50,11 +50,14 @@ enum Action {
     /// Persist a provider name or routing mode
     Route { value: String },
     /// List up to 50 recent sessions
-    Sessions,
+    Sessions { query: Option<String> },
     /// Submit a task to an authorized CLI
     Run {
         #[arg(long)]
         provider: Option<Provider>,
+        /// Model ID in this provider's configured models list
+        #[arg(long, requires = "provider")]
+        model: Option<String>,
         /// Bounded tool-free work with project automation limits
         #[arg(long, conflicts_with = "overnight")]
         auto: bool,
@@ -68,6 +71,9 @@ enum Action {
         id: Option<Uuid>,
         #[arg(long)]
         provider: Option<Provider>,
+        /// Model ID in this provider's configured models list
+        #[arg(long, requires = "provider")]
+        model: Option<String>,
         /// Confirm you reconciled an interrupted operation and its effects
         #[arg(long)]
         reviewed: bool,
@@ -167,6 +173,7 @@ async fn main() -> Result<()> {
         Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
         Some(Action::Run {
             provider,
+            model,
             task,
             auto,
             overnight,
@@ -177,6 +184,7 @@ async fn main() -> Result<()> {
                     id: None,
                     autonomous: (auto || overnight).then_some(overnight),
                     provider,
+                    model,
                     message: Some(task),
                     reviewed: false,
                     read_only_commands: false,
@@ -187,6 +195,7 @@ async fn main() -> Result<()> {
         Some(Action::Resume {
             id,
             provider,
+            model,
             reviewed,
             read_only_commands,
             message,
@@ -206,6 +215,7 @@ async fn main() -> Result<()> {
                     id: Some(id),
                     autonomous: None,
                     provider,
+                    model,
                     message,
                     reviewed,
                     read_only_commands,
@@ -213,8 +223,8 @@ async fn main() -> Result<()> {
             )
             .await?
         }
-        Some(Action::Sessions) => {
-            for line in open(&p)?.list()? {
+        Some(Action::Sessions { query }) => {
+            for line in open(&p)?.search(query.as_deref().unwrap_or(""))? {
                 println!("{line}")
             }
         }

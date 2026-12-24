@@ -51,7 +51,7 @@ fn coco(m: Mood, small: bool) -> Vec<Line<'static>> {
     let pad = if small { "   " } else { "       " };
     lines.push(Line::from(vec![
         span(format!("{pad}("), MANGO),
-        span("##-##", Color::Black).bg(color(MANGO)).bold(),
+        span("▰▰━▰▰", Color::Black).bg(color(MANGO)).bold(),
         span(format!("){tag}"), MANGO),
     ]));
     lines.push(Line::from(span(format!("{pad} \\{mouth}/"), MANGO)));
@@ -89,6 +89,7 @@ fn markdown(line: &str, code: &mut bool) -> Line<'static> {
                             | "mut" | "return" | "use" | "class" | "const" | "import" | "match"
                             | "async" | "await" | "else" | "from" | "function" | "export"
                             | "while" | "true" | "false" | "None" => MANGO,
+                            w if w.parse::<f64>().is_ok() => CORAL,
                             w if w.starts_with('"') || w.starts_with('\'') => MINT,
                             _ => PAPER,
                         },
@@ -96,6 +97,10 @@ fn markdown(line: &str, code: &mut bool) -> Line<'static> {
                 })
                 .collect::<Vec<_>>(),
         );
+    }
+    if line.starts_with("- ") {
+        // Preserve the first column of unified diffs even on indented removals.
+        return Line::from(span(line, CORAL));
     }
     if line.starts_with('#') {
         return Line::from(span(line.trim_start_matches('#').trim(), MINT).bold());
@@ -190,7 +195,34 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         ]),
         head,
     );
-    if u.lines.is_empty() && u.preview.is_empty() {
+    if let Some(picker) = &u.picker {
+        let items = picker.matches();
+        let [title, options] = Layout::vertical([C::Length(2), C::Min(1)]).areas(body);
+        let n = options.height as usize;
+        let start = (picker.index + 1).saturating_sub(n);
+        f.render_widget(
+            Line::from(vec![
+                span(picker.title, MINT).bold(),
+                span(
+                    format!("    / {}▏   {} matches", picker.query, items.len()),
+                    MUTED,
+                ),
+            ]),
+            title,
+        );
+        for (row, (name, _)) in items.into_iter().skip(start).take(n).enumerate() {
+            let selected = start + row == picker.index;
+            let content = if selected {
+                Line::from(span(format!(" ›  {name}"), MANGO).bold()).bg(color(PANEL))
+            } else {
+                Line::from(span(format!("    {name}"), PAPER))
+            };
+            f.render_widget(
+                content,
+                Rect::new(options.x, options.y + row as u16, options.width, 1),
+            );
+        }
+    } else if u.lines.is_empty() && u.preview.is_empty() {
         let small = body.width < 70 || body.height < 13;
         let [a, b] =
             Layout::horizontal([C::Length(if small { 15 } else { 27 }), C::Min(8)]).areas(body);
@@ -206,7 +238,12 @@ pub fn draw(f: &mut Frame, u: &Screen) {
             Line::from(span("RECENT SESSIONS", MINT).bold()),
         ];
         for recent in u.recent.iter().take(4) {
-            lines.push(Line::from(span(recent, PAPER)))
+            let compact = recent
+                .split_once("  ")
+                .filter(|(id, _)| id.len() == 36)
+                .map(|(id, summary)| format!("{}  {summary}", &id[..8]))
+                .unwrap_or_else(|| recent.clone());
+            lines.push(Line::from(span(compact, PAPER)))
         }
         if u.recent.is_empty() {
             lines.push(Line::from(span(
@@ -216,11 +253,21 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         }
         panel(f, b, lines);
     } else {
-        let mut code = false;
-        let mut lines = u
-            .lines
-            .iter()
-            .filter(|(tool, _)| !*tool || u.tools)
+        // Work backwards from the visible tail. Reparse only enough history to
+        // cover the viewport and scroll offset. Account for earlier open fences.
+        let mut visible = u.lines.iter().rev().filter(|(tool, _)| !*tool || u.tools);
+        let tail = visible
+            .by_ref()
+            .take(u.offset.saturating_add(body.height as usize + 2))
+            .collect::<Vec<_>>();
+        let mut code = visible
+            .filter(|(_, s)| s.trim_start().starts_with("```") || s.trim_start().starts_with("~~~"))
+            .count()
+            % 2
+            == 1;
+        let mut lines = tail
+            .into_iter()
+            .rev()
             .map(|(_, text)| markdown(text, &mut code))
             .collect::<Vec<_>>();
         let preview = tropical_core::clean(&u.preview);
@@ -268,7 +315,7 @@ pub fn draw(f: &mut Frame, u: &Screen) {
     );
     f.render_widget(
         Line::from(span(
-            "Enter send   Ctrl-J newline   PgUp/Dn scroll   Ctrl-T tools   Ctrl-C stop   /exit",
+            if u.picker.is_some() {"Type to filter   ↑ ↓ move   Enter select   Esc close"} else if matches!(u.mood,Mood::Thinking|Mood::Working|Mood::Switching) {"Esc cancel   PgUp/Dn scroll   Ctrl-T tools   Ctrl-End follow"} else {"Enter send   Tab complete   Ctrl-P models   Ctrl-R sessions   Ctrl-J newline   /help"},
             MUTED,
         )),
         footer,
@@ -281,5 +328,117 @@ fn resize() {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
         term.draw(|f| draw(f, &screen)).unwrap();
         screen.say("## heading\n**strong**");
+    }
+}
+
+#[cfg(test)]
+mod previews {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    use std::time::Instant;
+
+    fn capture(doc: &mut String, title: &str, u: &Screen) {
+        let mut term = Terminal::new(TestBackend::new(104, 24)).unwrap();
+        term.draw(|f| draw(f, u)).unwrap();
+        let buffer = term.backend().buffer();
+        doc.push_str(&format!("\n## {title}\n\n```text\n"));
+        for row in buffer.content.chunks(104) {
+            let line: String = row.iter().map(|cell| cell.symbol()).collect();
+            doc.push_str(line.trim_end());
+            doc.push('\n');
+        }
+        doc.push_str("```\n");
+    }
+
+    #[test]
+    fn snapshots() {
+        let mut doc = String::from(
+            "# Tropical 0.3 terminal previews\n\nRatatui TestBackend at 104 × 24 with synthetic sessions. Plain text omits terminal colors. Regenerate with `UPDATE_TROPICAL_SNAPSHOTS=1 cargo test -p tropical-tui snapshots`.\n",
+        );
+        let mut u = Screen {
+            cwd: "~/work/helpers".into(),
+            route: "Auto".into(),
+            active: "no active provider".into(),
+            providers: "claude enabled  codex enabled  antigravity off  qwen enabled".into(),
+            balance: "balance unknown".into(),
+            usage: "Local session  /  /help".into(),
+            recent: vec![
+                "0d96d4ac  complete    Check the bounds".into(),
+                "17c12256  waiting     Implement double(n)".into(),
+            ],
+            ..Default::default()
+        };
+        capture(&mut doc, "Workspace", &u);
+        u.pick(
+            "Provider and model",
+            [
+                "claude        ·  enabled    ·  native default",
+                "codex         ·  enabled    ·  native default",
+                "codex         ·  enabled    ·  example-model",
+                "antigravity   ·  off        ·  native default",
+                "qwen          ·  cooldown   ·  native default",
+            ]
+            .map(|s| (s.into(), String::new()))
+            .to_vec(),
+        );
+        u.picker.as_mut().unwrap().index = 2;
+        capture(&mut doc, "Provider and model", &u);
+        u.pick(
+            "Session history",
+            u.recent
+                .iter()
+                .map(|line| (line.clone(), String::new()))
+                .collect(),
+        );
+        capture(&mut doc, "Session history", &u);
+        u.picker = None;
+        u.active = "claude".into();
+        u.mood = Mood::Working;
+        u.usage = "Token counts unknown".into();
+        u.say("> Explain how to clamp a value\n@ provider · claude");
+        u.stream("## Bounds\nStart with a **lower bound** and apply `min` last.\n```python\ndef clamp(x, low, high):\n    return min(high, max(low, x))\n```");
+        capture(&mut doc, "Active generation", &u);
+        u.clear();
+        u.preview.clear();
+        u.active = "qwen · qwen4-max".into();
+        u.mood = Mood::Switching;
+        u.usage = "Tokens 0 in · 0 out".into();
+        u.say("> Implement double(n)\n@ provider · qwen\n! Weekly limit · reset unknown · provider on cooldown\n@ Checkpoint saved");
+        capture(&mut doc, "Automatic failover", &u);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/terminal.md");
+        if std::env::var_os("UPDATE_TROPICAL_SNAPSHOTS").is_some() {
+            std::fs::write(&path, &doc).unwrap();
+        }
+        assert_eq!(doc, std::fs::read_to_string(path).unwrap());
+    }
+
+    #[test]
+    fn burst_rendering() {
+        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        let mut u = Screen::default();
+        let start = Instant::now();
+        for i in 0..10000 {
+            u.stream("delta ");
+            u.say(format!("**event** {i}"));
+            if i % 100 == 99 {
+                term.draw(|f| draw(f, &u)).unwrap();
+            }
+        }
+        println!(
+            "10k messages + 10k deltas, 100 frames in {:?}",
+            start.elapsed()
+        );
+        assert_eq!(u.lines.len(), 3000);
+        assert!(u.preview.len() <= 16384);
+        u.preview.clear();
+        term.draw(|f| draw(f, &u)).unwrap();
+        let frame: String = term
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(frame.contains("9999"));
     }
 }

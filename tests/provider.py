@@ -73,6 +73,8 @@ if mode in ("sequence","interrupt_sequence"):
 if mode=="outage":
     send(type="turn.failed",error={"code":"service_unavailable"})
     sys.exit(1)
+if mode=="model":
+    assert sys.argv[sys.argv.index("--model")+1]=="fixture-1"
 if mode=="multi":
     assert "shell_tool" in sys.argv and "tropical_more" in prompt
     n=int(Path("answer.py").read_text().split()[-1])+1

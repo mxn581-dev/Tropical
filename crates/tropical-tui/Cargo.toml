@@ -9,3 +9,4 @@ anyhow.workspace = true
 tropical-core.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
+base64 = "0.22"

@@ -1,3 +1,4 @@
+mod picker;
 mod render;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode as Key, KeyEventKind, KeyModifiers as Mod};
@@ -17,6 +18,9 @@ pub enum Mood {
 }
 #[derive(Default)]
 pub struct Screen {
+    picker: Option<picker::Picker>,
+    pub paths: Vec<String>,
+    pub model: Option<String>,
     pub cwd: String,
     pub route: String,
     pub providers: String,
@@ -46,14 +50,22 @@ pub enum Action {
 pub struct Terminal(DefaultTerminal);
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = crossterm::execute!(std::io::stdout(), event::DisableBracketedPaste);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            event::DisableBracketedPaste,
+            event::DisableMouseCapture
+        );
         ratatui::restore()
     }
 }
 impl Terminal {
     pub fn start() -> Self {
         let term = Self(ratatui::init());
-        let _ = crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste);
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            event::EnableBracketedPaste,
+            event::EnableMouseCapture
+        );
         term
     }
     pub fn read(&mut self, u: &mut Screen, busy: bool) -> Result<Action> {
@@ -65,7 +77,16 @@ impl Terminal {
             return Ok(Action::Tick);
         }
         match event::read()? {
-            Event::Paste(s) => {
+            Event::Mouse(e) => {
+                use event::MouseEventKind::*;
+                match e.kind {
+                    ScrollUp => u.offset = u.offset.saturating_add(3),
+                    ScrollDown => u.offset = u.offset.saturating_sub(3),
+                    _ => return Ok(Action::Tick),
+                }
+                u.refresh();
+            }
+            Event::Paste(s) if u.picker.is_none() => {
                 u.insert(&clean(&s.replace("\r\n", "\n").replace('\r', "\n")));
                 u.dirty = true;
             }
@@ -73,7 +94,32 @@ impl Terminal {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 u.dirty = true;
                 let ctrl = k.modifiers.contains(Mod::CONTROL);
+                if u.picker.is_some() {
+                    return Ok(u.pick_key(if ctrl && k.code == Key::Char('c') {
+                        Key::Esc
+                    } else {
+                        k.code
+                    }));
+                }
                 match k.code {
+                    Key::Tab => u.complete(),
+                    Key::Char('p') if ctrl && !busy => {
+                        return Ok(Action::Submit("/provider".into()));
+                    }
+                    Key::Char('r') if ctrl && !busy => {
+                        return Ok(Action::Submit("/sessions".into()));
+                    }
+                    Key::Char('g') if ctrl && !u.last_answer.is_empty() => {
+                        use base64::{Engine, engine::general_purpose::STANDARD};
+                        use std::io::Write;
+                        write!(
+                            std::io::stdout(),
+                            "\x1b]52;c;{}\x07",
+                            STANDARD.encode(&u.last_answer)
+                        )?;
+                        std::io::stdout().flush()?;
+                        u.say("@ Clipboard copy requested · requires OSC 52 support")
+                    }
                     Key::Char('c') if ctrl => {
                         return Ok(if busy { Action::Cancel } else { Action::Exit });
                     }
@@ -91,6 +137,14 @@ impl Terminal {
                             .find('\n')
                             .unwrap_or(u.input.len() - u.cursor)
                     }
+                    Key::Char('w') if ctrl => {
+                        let before = u.input[..u.cursor].trim_end();
+                        let start = before
+                            .rfind(char::is_whitespace)
+                            .map_or(0, |n| before.ceil_char_boundary(n + 1));
+                        u.input.drain(start..u.cursor);
+                        u.cursor = start;
+                    }
                     Key::Left => u.cursor = u.previous(),
                     Key::Right => {
                         u.cursor = u
@@ -106,6 +160,8 @@ impl Terminal {
                         u.cursor = 0;
                         u.index = u.history.len()
                     }
+                    Key::Up if u.input[..u.cursor].contains('\n') => u.vertical(true),
+                    Key::Down if u.input[u.cursor..].contains('\n') => u.vertical(false),
                     Key::Up | Key::Down if !u.history.is_empty() => {
                         if u.index == u.history.len() {
                             u.draft = u.input.clone()
@@ -145,6 +201,25 @@ impl Terminal {
     }
 }
 impl Screen {
+    fn vertical(&mut self, up: bool) {
+        let start = self.input[..self.cursor].rfind('\n').map_or(0, |n| n + 1);
+        let col = self.input[start..self.cursor].chars().count();
+        let adjacent = if up {
+            self.input[..start - 1].rfind('\n').map_or(0, |n| n + 1)
+        } else {
+            self.cursor + self.input[self.cursor..].find('\n').unwrap() + 1
+        };
+        let line = self.input[adjacent..].split('\n').next().unwrap();
+        self.cursor = adjacent + line.char_indices().nth(col).map_or(line.len(), |(n, _)| n)
+    }
+    pub fn stream(&mut self, delta: &str) {
+        self.preview.push_str(delta);
+        if self.preview.len() > 16384 {
+            self.preview
+                .drain(..self.preview.ceil_char_boundary(self.preview.len() - 8192));
+        }
+        self.refresh();
+    }
     fn previous(&self) -> usize {
         self.input
             .floor_char_boundary(self.cursor.saturating_sub(1))

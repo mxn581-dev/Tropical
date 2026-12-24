@@ -17,7 +17,7 @@ pub const ALL: [Provider; 4] = [
 ];
 impl fmt::Display for Provider {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}", format!("{self:?}").to_lowercase())
+        f.pad(&format!("{self:?}").to_lowercase())
     }
 }
 impl FromStr for Provider {
@@ -55,6 +55,8 @@ pub struct Access {
     pub enabled: bool,
     pub subscription_confirmed: bool,
     pub share_handoff: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +91,7 @@ impl Default for Config {
                             enabled: false,
                             subscription_confirmed: false,
                             share_handoff: false,
+                            models: vec![],
                         },
                     )
                 })
@@ -136,6 +139,22 @@ impl Project {
             Config::default()
         };
         config.automation.validate()?;
+        ensure!(
+            config
+                .providers
+                .values()
+                .all(|access| access.models.iter().all(|model| {
+                    model.len() <= 100
+                        && model
+                            .as_bytes()
+                            .first()
+                            .is_some_and(u8::is_ascii_alphanumeric)
+                        && model
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                })),
+            "invalid model identifier"
+        );
         ensure!(!config.router.allow_paid_api, "paid APIs unsupported");
         ensure!(
             (1..=86400).contains(&config.timeout_seconds),

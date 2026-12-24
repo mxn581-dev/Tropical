@@ -8,6 +8,7 @@ use tropical_tui::{Action, Mood, Screen, Terminal};
 use uuid::Uuid;
 
 fn metadata(u: &mut Screen, p: &Project) -> Result<()> {
+    u.paths = p.config.files.clone();
     u.cwd = clean(&p.root.display().to_string());
     u.route = format!("{:?}", p.config.router.mode);
     u.providers = ALL
@@ -41,8 +42,7 @@ fn display(u: &mut Screen, event: Event) {
     match event {
         Event::AssistantDelta(delta) => {
             u.mood = Mood::Working;
-            u.preview.push_str(&delta);
-            u.refresh()
+            u.stream(&delta)
         }
         Event::Model(model) => {
             u.active = format!("{} · {model}", u.active);
@@ -68,7 +68,17 @@ fn display(u: &mut Screen, event: Event) {
         }
         Event::QuotaExhausted { kind, reset } => {
             u.mood = Mood::Switching;
-            u.say(format!("! {kind:?} · reset {reset:?}"))
+            let when = reset
+                .map(|r| format!("{r} Unix"))
+                .unwrap_or("unknown".into());
+            u.say(format!(
+                "! {kind:?} limit · reset {when} · provider on cooldown"
+            ))
+        }
+        Event::NativeSession(_) | Event::ProposedDiff(_) => (),
+        Event::CheckpointCreated(_) => u.say("@ Checkpoint saved"),
+        Event::ContextWindow { input, capacity } => {
+            u.say(format!("Native input {input} / {capacity} context tokens"))
         }
         Event::ProposalWithdrawn(path) => u.say(format!("- withdrawn {path}")),
         Event::FileModified(path) => u.say(format!("+ staged {path}")),
@@ -87,6 +97,7 @@ const HELP: &str = "# Commands
 /clear   /settings   /exit
 Review changes with tropical diff and approve one path at a time using tropical apply.
 Up/down history · Ctrl-J newline · Ctrl-T tools · Esc cancel
+Tab complete · Ctrl-P providers · Ctrl-R sessions · Ctrl-G copy reply (OSC 52)
 Ctrl-Y insert last reply · Ctrl-A/E line start/end · PgUp/Dn scroll";
 async fn command(
     line: &str,
@@ -103,6 +114,7 @@ async fn command(
         "/new" => {
             *id = None;
             *provider = None;
+            u.model = None;
             u.active = "no active provider".into();
             u.last_answer.clear();
             u.usage = "New session".into();
@@ -110,9 +122,46 @@ async fn command(
             u.mood = Mood::Idle;
         }
         "/clear" => u.clear(),
-        "/provider" if arg.is_empty() => u.say(u.providers.clone()),
+        "/provider" | "/models" if arg.is_empty() => {
+            let mut items = vec![];
+            for v in ALL {
+                let access = p.config.providers.get(&v);
+                let status = if locate(v).is_none() {
+                    "missing"
+                } else if !access.is_some_and(|a| a.enabled && a.subscription_confirmed) {
+                    "off"
+                } else if db.cooldown(v)?.is_some() || db.headroom(v)? == Some(0) {
+                    "cooldown"
+                } else {
+                    "enabled"
+                };
+                items.push((
+                    format!("{v:12}  ·  {status:9}  ·  native default"),
+                    format!("/provider {v}"),
+                ));
+                for model in access.into_iter().flat_map(|a| &a.models) {
+                    items.push((
+                        format!("{v:12}  ·  {status:9}  ·  {model}"),
+                        format!("/provider {v} {model}"),
+                    ));
+                }
+            }
+            u.pick("Provider and model", items)
+        }
         "/provider" => {
-            let next: Provider = arg.parse().map_err(anyhow::Error::msg)?;
+            let (name, model) = arg
+                .split_once(' ')
+                .map_or((arg, None), |(name, m)| (name, Some(m)));
+            let next: Provider = name.parse().map_err(anyhow::Error::msg)?;
+            if let Some(m) = model {
+                ensure!(
+                    p.config
+                        .providers
+                        .get(&next)
+                        .is_some_and(|a| a.models.iter().any(|s| s == m)),
+                    "model outside allowlist"
+                );
+            }
             ensure!(
                 p.config
                     .providers
@@ -134,6 +183,7 @@ async fn command(
                 "provider on cooldown"
             );
             *provider = Some(next);
+            u.model = model.map(String::from);
             u.active = format!("{arg} next");
             u.say(format!(
                 "@ {arg} selected · send a follow-up to continue with the same context"
@@ -149,12 +199,26 @@ async fn command(
             p.config.router.select(arg)?;
             p.save(false)?;
             *provider = None;
+            u.model = None;
             u.active = "policy selection".into();
             metadata(u, p)?;
             u.say(format!("@ route {}", u.route))
         }
         "/settings" => u.say(format!("{}\n{}", p.path().display(), p.render()?)),
-        "/sessions" => u.say(db.list()?.join("\n")),
+        "/sessions" => {
+            let items = db
+                .search(arg)?
+                .into_iter()
+                .filter_map(|line| {
+                    let (sid, summary) = line.split_once("  ")?;
+                    Some((
+                        format!("{}   {summary}", &sid[..8]),
+                        format!("/switch {sid}"),
+                    ))
+                })
+                .collect();
+            u.pick("Session history", items)
+        }
         "/usage" => {
             if !arg.is_empty() {
                 u.say(super::native_usage(p, arg.parse().map_err(anyhow::Error::msg)?).await?);
@@ -170,6 +234,7 @@ async fn command(
             })?;
             if cmd == "/switch" || *id != Some(s.id) {
                 *provider = None;
+                u.model = None;
             }
             *id = Some(s.id);
             u.clear();
@@ -191,6 +256,7 @@ async fn command(
                     autonomous: None,
                     message: None,
                     provider: *provider,
+                    model: u.model.clone(),
                     reviewed: false,
                     read_only_commands: false,
                 }));
@@ -272,6 +338,7 @@ async fn command(
                 autonomous: None,
                 message: Some(line.into()),
                 provider: *provider,
+                model: u.model.clone(),
                 reviewed: false,
                 read_only_commands: false,
             }));
@@ -363,8 +430,27 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
                         let sender = tx.clone();
                         u.mood = Mood::Thinking;
                         let handle = tokio::spawn(async move {
+                            use std::time::{Duration, Instant};
+                            let mut pending = String::new();
+                            let frame = Duration::from_millis(20);
+                            let mut last = Instant::now() - frame;
                             run(&project, req, rx, |session, e| {
-                                let _ = sender.send((session, e.clone()));
+                                if let Event::AssistantDelta(text) = e {
+                                    pending.push_str(text);
+                                    if last.elapsed() < frame && pending.len() < 8192 {
+                                        return;
+                                    }
+                                }
+                                if !pending.is_empty() {
+                                    let _ = sender.send((
+                                        session,
+                                        Event::AssistantDelta(std::mem::take(&mut pending)),
+                                    ));
+                                    last = Instant::now();
+                                }
+                                if !matches!(e, Event::AssistantDelta(_)) {
+                                    let _ = sender.send((session, e.clone()));
+                                }
                             })
                             .await
                         });

@@ -23,6 +23,7 @@ pub fn open(p: &Project) -> Result<Store> {
 pub struct Request {
     pub id: Option<Uuid>,
     pub autonomous: Option<bool>,
+    pub model: Option<String>,
     pub message: Option<String>,
     pub provider: Option<Provider>,
     pub reviewed: bool,
@@ -130,6 +131,14 @@ pub async fn run(
             || (req.id.is_some() && req.provider == Some(Provider::Codex) && req.message.is_some()),
         "read-only commands require an explicit codex selection and message"
     );
+    if let Some(model) = &req.model {
+        ensure!(
+            req.provider
+                .and_then(|v| p.config.providers.get(&v))
+                .is_some_and(|a| a.models.contains(model)),
+            "model outside provider allowlist"
+        );
+    }
     let started = std::time::Instant::now();
     let mut db = open(p)?;
     let _guard = writer(p)?;
@@ -356,6 +365,7 @@ async fn drive(
             cwd: scratch.path(),
             prompt: &prompt,
             unattended: auto.is_some(),
+            model: req.model.as_deref().filter(|_| req.provider == Some(next)),
             timeout: Duration::from_secs(config.timeout_seconds).min(remaining()?),
             cancel: cancel.clone(),
         };

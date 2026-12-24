@@ -268,9 +268,12 @@ impl Store {
         Ok(serde_json::from_str(&data)?)
     }
     pub fn list(&self) -> Result<Vec<String>> {
-        let mut stmt=self.0.prepare("SELECT id, state->>'status',substr(state->>'objective',1,68) FROM sessions ORDER BY changed DESC,rowid DESC LIMIT 50")?;
+        self.search("")
+    }
+    pub fn search(&self, query: &str) -> Result<Vec<String>> {
+        let mut stmt=self.0.prepare("SELECT id, state->>'status',substr(state->>'objective',1,68) FROM sessions WHERE instr(lower(id || ' ' || (state->>'objective') || ' ' || (state->>'current')),lower(?)) ORDER BY changed DESC,rowid DESC LIMIT 50")?;
         Ok(stmt
-            .query_map([], |r| {
+            .query_map([query], |r| {
                 Ok(format!(
                     "{}  {:11} {}",
                     r.get::<_, String>(0)?,
