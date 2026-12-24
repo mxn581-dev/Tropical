@@ -1,98 +1,220 @@
-# Tropical
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/banner-light.svg">
+    <img width="100%" src="docs/assets/branding/banner.svg" alt="Tropical — Coco the palm tree on a small island at sunset">
+  </picture>
+</p>
 
-A local-first Rust terminal for continuing coding tasks across installed agent CLIs. Start in a project, select a few text files, and review proposed changes before writing them back. The SQLite journal survives restarts. Automatic handoff requires sharing permission from every provider involved.
+<h3 align="center">Enjoy your vacation. We'll&nbsp;handle&nbsp;the&nbsp;agents.</h3>
 
-**0.3.0** adds bounded unattended proposals, structured memory, a resource dashboard and searchable provider and session pickers. [Live verification](docs/field-check.md) caught a genuine weekly Qwen limit. Tropical continued automatically on Claude Pro. A separate Codex task skipped the exhausted provider after upgrade. Qwen success and subscription-backed Antigravity inference remain unverified. Review and approve edits yourself. Account limits and overages remain under the native account's control.
+<p align="center">An open-source, subscription-aware coding agent orchestrator built in Rust.</p>
 
-[Provider matrix](docs/provider-capabilities.md) · [Terminal previews](docs/terminal.md) · [Measurements and limitations](docs/verification.md)
+<p align="center">
+  <a href="CHANGELOG.md"><img alt="Version 0.3.0" src="https://img.shields.io/badge/version-0.3.0-16765b?labelColor=243534"></a>
+  <a href=".github/workflows/check.yml"><img alt="CI targets Linux and Windows" src="https://img.shields.io/badge/CI-Linux%20%7C%20Windows-25678c?labelColor=243534"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-16765b?labelColor=243534"></a>
+  <a href="Cargo.toml"><img alt="Stable Rust" src="https://img.shields.io/badge/Rust-stable-984328?labelColor=243534"></a>
+  <a href="#quick-start"><img alt="Verified runtime on Linux" src="https://img.shields.io/badge/runtime-Linux-25678c?labelColor=243534"></a>
+</p>
 
-## Install and launch
+<p align="center">
+  <a href="#quick-start"><strong>Quick Start</strong></a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="#supported-providers">Providers</a>&nbsp;·&nbsp;<a href="#contributing">Contributing</a>
+</p>
 
-Use stable Rust with a C compiler for bundled SQLite, Git and a terminal. On Windows use the MSVC toolchain with Visual Studio C++ build tools. The Cargo commands work in PowerShell and Bash. On the audited WSL machine, load the new tools in the current Bash shell with `source "$HOME/.cargo/env"`.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/branding/terminal/continued.png">
+    <img width="92%" src="docs/assets/branding/terminal/demo.gif" alt="Tropical demo with simulated providers. Codex writes a Python function, Claude continues with tests and all three checks pass locally.">
+  </picture>
+  <br>
+  <sub>Simulated providers and weekly limit · Real local Python checks · <a href="#screenshots">View stills</a></sub>
+</p>
+
+Start a task in Codex, ask Claude Code to check the edge cases, then pick up where you left off tomorrow. **Tropical keeps the conversation in one terminal.** It uses your installed agent CLIs and saves project history locally. Google Antigravity and Qwen Code have [partial support](#supported-providers).
+
+## Features
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="33%"><img src="docs/assets/branding/icons/compass.svg" width="56" alt=""><br><sub><strong>SMART ROUTING</strong></sub><br>Route tasks by priority or quota.</td>
+    <td align="center" valign="top" width="33%"><img src="docs/assets/branding/icons/chest.svg" width="56" alt=""><br><sub><strong>PERSISTENT MEMORY</strong></sub><br>Resume with saved goals and notes.</td>
+    <td align="center" valign="top" width="33%"><img src="docs/assets/branding/icons/island.svg" width="56" alt=""><br><sub><strong>LOCAL-FIRST</strong></sub><br>Store history on your device.</td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/assets/branding/icons/current.svg" width="56" alt=""><br><sub><strong>AUTOMATIC HANDOFF</strong></sub><br>Switch at known quota limits.</td>
+    <td align="center" valign="top"><img src="docs/assets/branding/icons/terminal.svg" width="56" alt=""><br><sub><strong>INTERACTIVE TERMINAL</strong></sub><br>Find chats and change models.</td>
+    <td align="center" valign="top"><img src="docs/assets/branding/icons/crab.svg" width="56" alt=""><br><sub><strong>BUILT IN RUST</strong></sub><br>Run a single native binary.</td>
+  </tr>
+</table>
+
+## Quick Start
+
+On **Linux**, open a checkout of Tropical with stable Rust, Git and a C compiler installed. The installer builds from source. Sign in to at least one supported CLI using its own app.
 
 ```sh
 ./install.sh
+```
+
+From the project you want to work on, launch Tropical.
+
+```sh
+"$HOME/.local/bin/tropical"
+```
+
+1. Choose a provider with the arrow keys and press **Enter**. Check the account, subscription and overage settings before pressing **Y** to grant project access.
+2. Try *“Write a Python function that clamps a number to a range.”* No files are shared by default.
+3. Press **Ctrl-P** to change provider or model. Review the sharing prompt before continuing. Use **Ctrl-R** to reopen a conversation.
+
+<details>
+<summary><strong>Linux</strong></summary>
+
+The installer leaves your shell settings alone. If `~/.local/bin` is on your PATH, run these checks and launch by name. The doctor checks installed CLI versions.
+
+```sh
 tropical version
 tropical doctor
-cd /path/to/your/project
 tropical
 ```
 
-The Unix installer publishes a release binary at `~/.local/bin/tropical` and leaves shell configuration alone. That directory must be on PATH. Set `TROPICAL_BIN_DIR` to a different absolute directory if needed. An identical installation is accepted. For a different existing executable it stops by default. To explicitly replace a regular executable and retain a backup alongside it, use `./install.sh --upgrade`. Symlinks are always refused. Existing project policies and sessions are read in place. With a prebuilt release use `./install.sh --from-release`. On Windows use `cargo install --locked --path crates/tropical-cli`.
+</details>
 
-Alternatively run `cargo build --release --locked` at the workspace root. The single executable is `target/release/tropical` or `target\release\tropical.exe`. Launch it by absolute path in the desired project. No database service is needed.
+<details>
+<summary><strong>macOS</strong> · unverified</summary>
 
-`init` creates an external local policy and refuses to overwrite it. `config` prints its location. All providers start disabled, with no files selected. Before enabling one, read the [trust boundaries](docs/security.md). Configure the existing sign-in in the provider's own application. Tropical does not sign in, choose billing accounts, buy credits, or switch to API keys.
+There is no macOS job in the [checks workflow](.github/workflows/check.yml). The installer and native provider integrations have only been exercised here on Linux.
 
-## First conversation
+</details>
 
-Run `tropical` in the project directory. Choose a signed-in provider with the arrow keys and Enter. Read the project permission prompt. Press **Y** only if you have verified that subscription, permissions and overage settings. Esc cancels. Send `hello` to create a session. Interactive setup saves project preferences automatically. No initialization command or configuration editing is needed to chat.
+<details>
+<summary><strong>Windows</strong> · CI target, native runtime unverified</summary>
 
-**Ctrl-P** opens the model picker before or between turns. Type to filter, then press Enter. When a switch needs sharing consent, the screen names the providers that will be allowed to exchange context for this project. You can cancel and use `/new` to start separately. **Ctrl-R** reopens a saved conversation. Type **/** for the command palette.
+The workflow includes Windows builds and Rust tests. Terminal, installer and provider integration checks here ran on Linux under WSL. Use the Linux instructions inside WSL. See [platform coverage](docs/verification.md) before relying on native Windows behavior.
 
-![Welcome with recent conversations](docs/terminal/100x30-recent.png)
+</details>
 
-## Working with selected files
+<details>
+<summary><strong>Building from source</strong></summary>
 
-File access starts empty. To share specific files, inspect the external policy path with `tropical config` and edit the file allowlist in a trusted editor. For example, set `files = ["src/main.rs"]` at the top and start a new session. The CLI example assumes you have authorized Codex.
-
-```sh
-tropical route codex
-tropical run --provider codex "Review src/main.rs and propose a small improvement"
-tropical sessions
-tropical status
-tropical usage
-tropical diff
-```
-
-`diff` shows the session ID, proposed text changes and current approval digest. Inspect each change. Applying replaces **one** selected file, or creates a selected missing file. Substitute the printed values for ID and DIGEST.
+To build without installing, run from the workspace root.
 
 ```sh
-tropical apply ID src/main.rs --approve DIGEST
-tropical diff ID
-tropical note ID test "cargo test passed after review"
-tropical resume ID --message "Explain the remaining risks"
+cargo build --release --locked
+target/release/tropical version
 ```
 
-Run tests independently before recording a result. Tropical never executes shell text from replies. For a trusted, reviewed checkout with no pending proposals you can explicitly permit a single Codex follow-up to use its native read-only sandbox. This suppresses automatic failover for the turn. For example, with test.py and its imports selected, use `tropical resume ID --provider codex --read-only-commands --message "Run python3 -B test.py once and report the result"`. The prompt limits the requested command. Native sandbox permissions determine actual access. A successful turn means the CLI signalled completion. It does not certify a correct patch or passing tests.
+Launch the resulting binary from your project directory. The launch directory identifies the project.
 
-To enable failover, authorize each desired provider separately and set `share_handoff = true` for all participants. Set router priority, then use `tropical route auto`. A confirmed quota rejection can move the selected text and bounded conversation to another authorized CLI. Ordinary rate limits stop the run. Inspect `tropical export ID` for routing records, `tropical handoff ID` for the continuation package and `tropical resume ID` to resume. Without an ID these commands use the most recently updated session. For an interrupted operation, inspect changes and outside effects before `tropical resume ID --reviewed`. When a reset time is unknown and you have verified recovery, `tropical resume ID --provider codex` explicitly retries that provider.
+</details>
 
-## Daily use
+<details>
+<summary><strong>Updating Tropical</strong></summary>
 
-After configuring the file and provider allowlists, run these from the same project root. `tropical route auto` persists automatic quota failover. `run --auto` and `run --overnight` separately select bounded unattended operation for one task. Omit the route command if you want to keep your current policy.
+From a checkout of the version you want, use the same installation directory as before. The installer backs up a different regular executable alongside the new one and refuses symlinks. Back up your local data before changing versions.
 
 ```sh
-tropical status --refresh
-tropical route auto
-tropical run --auto "Fix the boundary case in the selected parser and propose a regression test"
-tropical context
-tropical memory
-tropical diff
-tropical sessions parser
-tropical resume
+./install.sh --upgrade
 ```
 
-For a longer time ceiling use `tropical run --overnight "Review the selected modules and propose small refactors"`. This is a foreground process. It can finish early and never applies a proposal. The default limit is eight successful steps, two quota switches and one outage retry within 15 minutes or eight hours overnight. Each attempt also has the project timeout. [Configure directories, providers, command categories, stop conditions, verification and checkpoints](docs/configuration.md#unattended-proposals). The built-in checks inspect text. Run real project tests independently after reviewing the patch.
+</details>
 
-For a selected session, `tropical note ID architecture "The parser returns a syntax tree"` records a fact. `tropical compact ID` reduces the next handoff, `tropical handoff ID` previews exactly the ordinary continuation prompt, and `tropical export ID` includes sensitive local history. Resume stopped work with `tropical resume ID`. Review uncertain effects before using --reviewed.
+<details>
+<summary><strong>Uninstalling Tropical</strong></summary>
 
-## In the terminal
+For a default Linux install, confirm this is your Tropical executable before removing it.
 
-Type `/help` for the full reference. Enter sends, Ctrl-J inserts a newline, Up/Down move between lines or recall history, Ctrl-A/E jump to line boundaries and Ctrl-W deletes a word. Tab completes slash commands and selected paths such as `@src/ma`. Esc cancels work or closes a picker. Ctrl-C interrupts a turn and exits while idle. Scroll with the mouse or PgUp/PgDn. Ctrl-End follows output. Ctrl-T toggles tool details. Ctrl-Y inserts the last answer, Ctrl-G requests clipboard copy on OSC 52 terminals, and bracketed paste accepts multiline text. Set `TROPICAL_THEME=transparent` to keep the terminal background, `TROPICAL_THEME=native` to use terminal colors or `NO_COLOR=1` for monochrome.
+```sh
+unlink ~/.local/bin/tropical
+```
 
-|Action|Command|
-|---|---|
-|Review access|Use `/setup` to select a project default in manual mode before starting a session. F5 in the picker refreshes native status and requests Codex quota.|
-|Choose a provider and an allowed model|Ctrl-P or `/provider`, type to filter, arrows and Enter to choose. `/provider codex` selects its default.|
-|Search local sessions|Ctrl-R or `/sessions` for the recent 50. `/sessions parser` searches all saved objectives and IDs before limiting results.|
-|Load or continue| `/switch ID` opens locally. `/resume ID` can submit unfinished work. `/new` starts fresh.|
-|Inspect context| `/context`, `/memory`, `/memory decision keep the CLI stable`, `/compact`, `/checkpoint`, `/handoff`, `/history` (recent events)|
-|Check resources| `/usage` shows local observations. `/usage codex`, `/usage claude`, `/usage antigravity` explicitly refresh native reports. `/models antigravity` queries installed agy.|
-|Review and configure| `/diff`, `/status`, `/route auto`, `/settings`, `/clear` (view only), `/exit`|
+This leaves backups, [project policies and sessions](docs/configuration.md) and native sign-ins in place. If you set `TROPICAL_BIN_DIR`, use your chosen location.
 
-## Reference
+</details>
 
-[Configuration](docs/configuration.md) · [Architecture](docs/architecture.md) · [Provider audit](docs/provider-capabilities.md) · [Security](docs/security.md) · [Verification, measurements and gaps](docs/verification.md) · [Developer instructions](AGENTS.md)
+## Supported providers
 
-MIT license. Independent implementation. No affiliation with provider vendors.
+**Claude Code and Codex** have completed live tasks and continued each other’s work. When Qwen reported a weekly limit, Tropical continued the task on Claude. Successful Qwen inference and subscription-backed Antigravity inference remain unverified.
+
+<details>
+<summary>Compact provider list for small screens</summary>
+
+- **Claude Code** uses Claude.ai. Live inference and two-way handoff worked. Quota events were simulated.
+- **OpenAI Codex** uses ChatGPT. Live inference, two-way handoff and a weekly usage report worked.
+- **Google Antigravity** uses Google sign-in. Live usage reports worked. Inference was simulated and handoff is unverified.
+- **Qwen Code** uses subscription mode. A live weekly limit passed the task to Claude. Successful replies are unverified.
+
+</details>
+
+| Provider | Native auth | Inference | Session handoff | Quota detection | Verification |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | Claude.ai | Live | Both ways | Fixture events | Verified |
+| OpenAI Codex | ChatGPT | Live | Both ways | Live window | Verified |
+| Google Antigravity | Google account | Fixture | Unverified | Live windows | Experimental |
+| Qwen Code | Subscription | Refusal only | Sent to Claude | Live weekly limit | Partial |
+
+**Live** means observed on a specific CLI and account in a previous audit. **Fixture** means simulated. A usage window alone does not prove automatic switching. Native thread resume is unsupported. Tropical rebuilds context for each turn. [Capability matrix](docs/provider-capabilities.md) · [Live evidence](docs/field-check.md)
+
+> **Billing and privacy**<br>
+> Providers can receive your prompt, selected files and shared context. Local history is plaintext. Check each provider’s billing and overage settings. Tropical cannot guarantee a zero charge. [Review the trust boundaries](docs/security.md).
+
+<p align="center"><img src="docs/assets/branding/divider.svg" width="140" alt=""></p>
+
+## Screenshots
+
+Select a capture to read it at full size. These screens use simulated accounts, replies and limits. Reasoning effort uses the provider’s default.
+
+<table>
+  <tr>
+    <td width="50%"><strong>Welcome</strong><br><a href="docs/assets/branding/terminal/welcome.png"><img src="docs/assets/branding/terminal/welcome.png" alt="Coco and the empty task prompt"></a></td>
+    <td width="50%"><strong>Conversation</strong><br><a href="docs/assets/branding/terminal/conversation.png"><img src="docs/assets/branding/terminal/conversation.png" alt="Codex displays a Python clamp function"></a></td>
+  </tr>
+  <tr>
+    <td><strong>Provider and model</strong><br><a href="docs/assets/branding/terminal/picker.png"><img src="docs/assets/branding/terminal/picker.png" alt="Searchable list of providers and their availability"></a></td>
+    <td><strong>Permission modes</strong><br><a href="docs/assets/branding/terminal/permissions.png"><img src="docs/assets/branding/terminal/permissions.png" alt="Plan, Ask, Auto-edit, Auto and Full permission choices"></a></td>
+  </tr>
+  <tr>
+    <td><strong>Usage dashboard</strong><br><a href="docs/assets/branding/terminal/dashboard.png"><img src="docs/assets/branding/terminal/dashboard.png" alt="Session tokens, reported usage and cooldown"></a></td>
+    <td><strong>Cross-provider handoff</strong><br><a href="docs/assets/branding/terminal/continued.png"><img src="docs/assets/branding/terminal/continued.png" alt="Claude adds three assertions after a simulated Codex limit"></a></td>
+  </tr>
+</table>
+
+[See the passing checks](docs/assets/branding/terminal/passed.png) · [More terminal sizes and setup screens](docs/terminal.md)
+
+## How Tropical works
+
+<p align="center"><img width="100%" src="docs/assets/branding/architecture.svg" alt="Your request goes through Tropical and its routing policy to an authorized native provider. Tropical keeps session memory locally."></p>
+
+Tropical saves a checkpoint before switching agents. The next agent receives the goal, relevant conversation, notes and selected file contents. You can inspect that context with `/handoff`.
+
+Automatic handoff starts **off**. Every participating provider needs sharing permission. A confirmed quota failure can trigger a switch. Ordinary rate limits stop the run, and uncertain results need review. [Read about routing and recovery](docs/architecture.md).
+
+## Configuration
+
+Run `tropical config` in the project to find its local policy. To work on one file, edit the top-level list and start a new session.
+
+```toml
+files = ["src/main.rs"]
+```
+
+Start in **Ask** mode. Use `/diff` to inspect proposed edits and `/approve` to review them. Trusted automatic modes can write eligible files. Check [permissions and recovery](docs/permissions.md) before enabling them.
+
+[Working with files](docs/guide.md#working-with-selected-files) · [Routing, limits and storage](docs/configuration.md) · [Example policy](examples/config.toml)
+
+## Roadmap
+
+Open areas for testing include native Windows terminals, successful Qwen and paid Antigravity turns, and recovery during longer unattended runs. See the [verification notes](docs/verification.md) for current coverage.
+
+## Contributing
+
+You can help by reproducing a bug, sharing a terminal capture with fictional data or adding a provider fixture. Start with the [contributor guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). For sensitive issues, follow the [security policy](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Tropical contributors. Tropical is independent of the provider vendors.
+
+<p align="center">
+  <img src="docs/assets/branding/coco.svg" width="80" alt="Coco, Tropical’s sunglasses-wearing palm tree">
+  <br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/README.md">Documentation</a> · <a href="CHANGELOG.md">Changelog</a>
+</p>
