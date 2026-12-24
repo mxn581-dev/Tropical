@@ -30,7 +30,11 @@ Use deep lagoon `#091815` and terminal charcoal `#101617` behind the lettering. 
 
 ### Seasonal banners
 
-The original [dark](assets/branding/banner.svg) and [light](assets/branding/banner-light.svg) heroes remain the README defaults. These standalone variants include the tagline and use the existing sunset artwork. The New Year banner commemorates 2027. The [terminal version](terminal.md#seasonal-coco) calculates the year from the local calendar.
+The [seasonal banner workflow](../.github/workflows/seasonal-banner.yml) uses Pacific time for the shared README. It shows Christmas from December 15 through 26 and New Year from December 27 through January 5. On January 6 it restores the original [dark](assets/branding/banner.svg) and [light](assets/branding/banner-light.svg) heroes and the separate tagline. The seasonal SVGs include the tagline. The [terminal version](terminal.md#seasonal-coco) follows each user's local calendar.
+
+The workflow checks at 00:07 and 01:07 Pacific in December and January. It commits only changes to the marked README header and any new dated artwork. The [generator](../.github/seasonal_banner.py) draws future years on the 2027 reference hat. Keep the header markers and edit the standard header in the generator. Run `python3 -B .github/test_seasonal_banner.py` to check transitions without modifying the checkout.
+
+Use **Actions → Seasonal README banner → Run workflow** on `main` to refresh the current date manually. [GitHub's schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) covers delays and automatic deactivation after 60 days without repository activity in a public repository.
 
 ![Christmas Coco at sunset](assets/branding/tropical-christmas.svg)
 

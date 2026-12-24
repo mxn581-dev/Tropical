@@ -1,0 +1,37 @@
+name: Seasonal README banner
+
+on:
+  schedule:
+    # Pacific standard time throughout December and January. Retry an hour later.
+    - cron: '7 8,9 * 1,12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: seasonal-readme-banner
+
+jobs:
+  rotate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check calendar and artwork
+        run: python3 -B .github/test_seasonal_banner.py
+      - name: Select today's banner
+        run: python3 -B .github/seasonal_banner.py
+      - name: Publish changed banner
+        run: |
+          git add -- README.md docs/assets/branding/tropical-new-year-????.svg
+          if git diff --cached --quiet; then
+            echo "The current banner is already in place."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update Coco's seasonal README banner"
+          git push origin HEAD:main

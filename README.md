@@ -1,3 +1,4 @@
+<!-- seasonal-hero:start -->
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/banner-light.svg">
@@ -6,6 +7,7 @@
 </p>
 
 <h3 align="center">Enjoy your vacation. We'll&nbsp;handle&nbsp;the&nbsp;agents.</h3>
+<!-- seasonal-hero:end -->
 
 <p align="center">An open-source, subscription-aware coding agent orchestrator built in Rust.</p>
 
