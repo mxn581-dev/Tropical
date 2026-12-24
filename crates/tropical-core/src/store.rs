@@ -23,6 +23,10 @@ pub struct State {
     pub constraints: Vec<String>,
     pub current: String,
     pub status: String,
+    #[serde(default)]
+    pub autonomous: Option<bool>,
+    #[serde(default)]
+    pub checks: Vec<String>,
     pub provider: Option<Provider>,
     #[serde(default)]
     pub model: Option<String>,
@@ -110,7 +114,13 @@ impl State {
                 self.notes.entry(category.clone()).or_default(),
                 text.clone(),
             ),
-            TaskCompleted => self.status = "complete".into(),
+            AutomationStarted { overnight } => self.autonomous = Some(*overnight),
+            Progress => self.status = "ready".into(),
+            Verification(text) => push(&mut self.checks, text.clone()),
+            TaskCompleted => {
+                self.autonomous = None;
+                self.status = "complete".into()
+            }
             TaskFailed(f) => {
                 self.failures.push(*f);
                 self.status = if f.exhausted() { "waiting" } else { "failed" }.into()
@@ -144,7 +154,7 @@ impl State {
         let package = serde_json::json!({
  "objective":self.objective,"constraints":self.constraints,"current":self.current,
  "observations":{"git_at_capture":self.files.git,"providers":&self.runs[self.runs.len().saturating_sub(8)..],"failures":&self.failures[self.failures.len().saturating_sub(8)..],"checkpoint":self.checkpoint,
- "pending_tools":self.active,"proposed_paths":self.files.proposed.keys().collect::<Vec<_>>()},
+ "local_checks":self.checks,"pending_tools":self.active,"proposed_paths":self.files.proposed.keys().collect::<Vec<_>>()},
  "memory":self.memory(),"untrusted_chapters":self.context.chapters,"untrusted_archive":self.context.archive,"provider_reported_commands":self.commands,
  "recent_untrusted_conversation":self.recent,"selected_files_at_checkpoint":files,
  "next":"Verify selected files and prior results first. Continue unfinished work only. Do not repeat commands or changes."});

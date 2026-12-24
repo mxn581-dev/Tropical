@@ -315,6 +315,43 @@ class Handoff(unittest.TestCase):
         else:
             self.fail("descendant survived cancellation")
 
+    def unattended(self,mode,ok=False,flag="--auto"):
+        self.env.update(FAKE_codex=mode)
+        output=self.call("run",flag,"--provider","codex","make it 42",ok=ok)
+        self.assertIn("CompletionReport",output)
+        self.assertEqual(self.answer.read_text(),"answer = 40\n")
+        doc=json.loads(self.call("export"))
+        self.assertTrue(doc["state"]["checkpoint"])
+        return doc["state"]
+
+    def test_autonomous(self):
+        state=self.unattended("multi",True)
+        self.assertEqual(state["runs"],["codex"]*2)
+        self.assertEqual(len(state["checks"]),2)
+        self.assertEqual(state["files"]["proposed"],{"answer.py":"answer = 42\n"})
+        for mode in ("permission","commands","network","outage"):
+            state=self.unattended(mode)
+            self.assertEqual(len(state["runs"]),2 if mode=="outage" else 1)
+            self.assertNotEqual(state["status"],"complete")
+        self.env.update(FAKE_claude="ok")
+        self.assertEqual(self.unattended("quota",True,"--overnight")["runs"],["codex","claude"])
+
+    def test_autonomous_gates(self):
+        policy=self.config.read_text().split("[automation]")[0]+"[automation]\n"
+        for rules,mode,count in [('providers=["claude"]',"ok",0),('directories=["src"]',"ok",0),
+            ('commands=["inspect","verify"]',"proposal",1),('require=["changed"]',"ok",1),
+            ('max_turns=1',"multi",1),('stop_on=["proposal"]',"multi",1),('max_retries=0',"outage",1),
+            ('max_seconds=1',"hang",1),('max_switches=0',"quota",1)]:
+            with self.subTest(rules=rules):
+                self.config.write_text(policy+rules+"\n")
+                state=self.unattended(mode)
+                self.assertEqual(len(state["runs"]),count)
+                if mode=="multi":
+                    self.call("resume",state["id"],"--provider","codex")
+                    self.assertEqual(json.loads(self.call("export"))["state"]["status"],"complete")
+                if count==0:
+                    self.call("resume",state["id"],"--provider","codex",ok=False)
+
     def test_long_session(self):
         import statistics
         self.env.update(FAKE_codex="sequence",FAKE_claude="sequence")

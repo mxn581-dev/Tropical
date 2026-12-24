@@ -55,6 +55,12 @@ enum Action {
     Run {
         #[arg(long)]
         provider: Option<Provider>,
+        /// Bounded tool-free work with project automation limits
+        #[arg(long, conflicts_with = "overnight")]
+        auto: bool,
+        /// Use the overnight wall-time bound
+        #[arg(long)]
+        overnight: bool,
         task: String,
     },
     /// Continue a saved session, optionally with a new message
@@ -103,6 +109,7 @@ fn show(event: &Event) {
         Event::SessionStarted | Event::AssistantDelta(_) => (),
         Event::RateWindow(w) => println!("{}", w.summary()),
         Event::AssistantMessage(s) => println!("{}", clean(s)),
+        Event::CompletionReport(s) => println!("CompletionReport · {}", clean(s)),
         Event::CheckpointCreated(_) => println!("Checkpoint saved"),
         other => println!("{}", clean(&format!("{other:?}"))),
     }
@@ -158,11 +165,17 @@ async fn main() -> Result<()> {
         Some(Action::Doctor | Action::Providers) => tropical_providers::doctor(&p.config).await,
         None => ui::launch(p, None).await?,
         Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
-        Some(Action::Run { provider, task }) => {
+        Some(Action::Run {
+            provider,
+            task,
+            auto,
+            overnight,
+        }) => {
             submit(
                 &p,
                 Request {
                     id: None,
+                    autonomous: (auto || overnight).then_some(overnight),
                     provider,
                     message: Some(task),
                     reviewed: false,
@@ -191,6 +204,7 @@ async fn main() -> Result<()> {
                 &p,
                 Request {
                     id: Some(id),
+                    autonomous: None,
                     provider,
                     message,
                     reviewed,

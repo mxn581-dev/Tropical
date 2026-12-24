@@ -70,6 +70,16 @@ if mode in ("sequence","interrupt_sequence"):
         send(type="assistant",message=dict(content=[dict(type="text",text=text)]))
         send(type="result",subtype="success",result=text,is_error=False)
     sys.exit()
+if mode=="outage":
+    send(type="turn.failed",error={"code":"service_unavailable"})
+    sys.exit(1)
+if mode=="multi":
+    assert "shell_tool" in sys.argv and "tropical_more" in prompt
+    n=int(Path("answer.py").read_text().split()[-1])+1
+    text=json.dumps({"tropical_files":{"answer.py":f"answer = {n}\n"},"tropical_more":n<42})
+    send(type="item.completed",item=dict(type="agent_message",text=text))
+    send(type="turn.completed")
+    sys.exit()
 if mode=="quota_future":
     send(type="turn.failed",error=dict(code="weekly_limit_reached",resets_at=4102444800))
     sys.exit(1)

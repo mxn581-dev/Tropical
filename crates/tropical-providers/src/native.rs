@@ -2,6 +2,9 @@ use crate::{Adapter, Stream};
 use serde_json::Value;
 use tropical_core::{Event as E, Failure as F, Provider};
 
+pub fn supports_unattended(p: Provider) -> bool {
+    p != Provider::Antigravity
+}
 pub struct Native(pub Provider);
 impl Adapter for Native {
     fn args(&self) -> Vec<&'static str> {
@@ -58,6 +61,17 @@ impl Adapter for Native {
                 "--chat-recording=false",
             ],
         }
+    }
+    fn unattended_args(&self) -> anyhow::Result<Vec<&'static str>> {
+        anyhow::ensure!(
+            supports_unattended(self.0),
+            "no unattended tool restriction"
+        );
+        let mut args = self.args();
+        if self.0 == Provider::Codex {
+            args.splice(1..1, ["--disable", "shell_tool"]);
+        }
+        Ok(args)
     }
     fn input(&self, prompt: &str) -> String {
         if self.0 == Provider::Antigravity {

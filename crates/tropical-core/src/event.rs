@@ -26,6 +26,12 @@ impl Failure {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     SessionStarted,
+    AutomationStarted {
+        overnight: bool,
+    },
+    Progress,
+    Verification(String),
+    CompletionReport(String),
     ContextCompacted,
     ContextWindow {
         input: u64,

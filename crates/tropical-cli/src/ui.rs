@@ -188,6 +188,7 @@ async fn command(
             if cmd == "/resume" && s.status != "complete" {
                 return Ok(Some(Request {
                     id: *id,
+                    autonomous: None,
                     message: None,
                     provider: *provider,
                     reviewed: false,
@@ -268,6 +269,7 @@ async fn command(
             u.say(format!("> {line}"));
             return Ok(Some(Request {
                 id: *id,
+                autonomous: None,
                 message: Some(line.into()),
                 provider: *provider,
                 reviewed: false,

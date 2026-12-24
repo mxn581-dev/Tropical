@@ -22,6 +22,7 @@ pub fn open(p: &Project) -> Result<Store> {
 
 pub struct Request {
     pub id: Option<Uuid>,
+    pub autonomous: Option<bool>,
     pub message: Option<String>,
     pub provider: Option<Provider>,
     pub reviewed: bool,
@@ -89,6 +90,11 @@ fn choose(
         let access = c.providers.get(&candidate);
         let reason = if seen.contains(&candidate) {
             "already tried"
+        } else if s.autonomous.is_some()
+            && (!c.automation.providers.contains(&candidate)
+                || !tropical_providers::supports_unattended(candidate))
+        {
+            "outside unattended policy"
         } else if !access.is_some_and(|a| a.enabled && a.subscription_confirmed) {
             "authorization or subscription unconfirmed"
         } else if !may_share(c, s, candidate) {
@@ -124,6 +130,7 @@ pub async fn run(
             || (req.id.is_some() && req.provider == Some(Provider::Codex) && req.message.is_some()),
         "read-only commands require an explicit codex selection and message"
     );
+    let started = std::time::Instant::now();
     let mut db = open(p)?;
     let _guard = writer(p)?;
     db.prune_except(p.config.retention_days, req.id)?;
@@ -172,7 +179,13 @@ pub async fn run(
             Files::capture(&p.root, &p.config)?,
             policy(p)?,
         );
-        db.append(&mut s, E::SessionStarted)?;
+        db.append_batch(
+            &mut s,
+            std::iter::once(E::SessionStarted).chain(
+                req.autonomous
+                    .map(|overnight| E::AutomationStarted { overnight }),
+            ),
+        )?;
         report(s.id, &E::SessionStarted);
         s
     };
@@ -185,6 +198,83 @@ pub async fn run(
         ensure!(!task.trim().is_empty(), "empty message after filtering");
         db.append(&mut state, E::UserMessage(task))?;
     }
+    let mut limits = Limits {
+        started,
+        retries: 0,
+    };
+    let initial_runs = state.runs.len();
+    let unattended = state.autonomous.is_some();
+    let outcome = drive(
+        p,
+        req,
+        cancel,
+        &mut db,
+        &mut state,
+        &mut report,
+        &mut limits,
+    )
+    .await;
+    if unattended {
+        let retries = limits.retries;
+        let runs = &state.runs[initial_runs..];
+        let switches = runs.windows(2).filter(|w| w[0] != w[1]).count();
+        let status = match &outcome {
+            Ok(_) => "complete".into(),
+            Err(e) => format!("stopped · {}", clean(&e.to_string())),
+        };
+        let summary = E::CompletionReport(format!(
+            "{} · {status} · {} attempts · {switches} switches · {retries} retries · {}s · {} proposals · review with tropical diff {} · resume with tropical resume {}",
+            state.id,
+            runs.len(),
+            started.elapsed().as_secs(),
+            state.files.proposed.len(),
+            state.id,
+            state.id
+        ));
+        let checkpoint = E::CheckpointCreated(state.files.approval()?);
+        db.append_batch(&mut state, [checkpoint, summary.clone()])?;
+        report(state.id, &summary);
+    }
+    outcome
+}
+
+struct Limits {
+    started: std::time::Instant,
+    retries: u8,
+}
+async fn drive(
+    p: &Project,
+    req: Request,
+    cancel: watch::Receiver<bool>,
+    db: &mut Store,
+    state: &mut State,
+    report: &mut impl FnMut(Uuid, &E),
+    limits: &mut Limits,
+) -> Result<Uuid> {
+    let auto = state.autonomous.map(|_| &p.config.automation);
+    let budget = state.autonomous.map(|overnight| {
+        Duration::from_secs(if overnight {
+            p.config.automation.overnight_seconds
+        } else {
+            p.config.automation.max_seconds
+        })
+    });
+    let remaining = || -> Result<Duration> {
+        let left = budget
+            .unwrap_or(Duration::MAX)
+            .saturating_sub(limits.started.elapsed());
+        ensure!(!left.is_zero(), "runtime budget exhausted");
+        Ok(left)
+    };
+    let retries = &mut limits.retries;
+    let mut turns = 0u8;
+    if let Some(a) = auto {
+        ensure!(
+            !req.read_only_commands && p.config.files.iter().all(|path| a.allows(path)),
+            "outside automation directory or command policy"
+        );
+    }
+    let mut again = None;
     let mut seen = BTreeSet::new();
     let config = &p.config;
     let mut first = true;
@@ -194,18 +284,28 @@ pub async fn run(
             Project::open()?.render()? == p.render()?,
             "project policy changed, stopping"
         );
-        verify(p, &state)?;
+        verify(p, state)?;
         if !first || (req.id.is_some() && req.message.is_none()) {
             state.run = Uuid::new_v4();
         }
-        let explicit = if first { req.provider } else { None };
+        remaining()?;
+        let explicit = if first { req.provider } else { again.take() };
+        if let Some(repeat) = explicit
+            && !first
+        {
+            seen.remove(&repeat);
+        }
         let Some(next) = choose(
             p,
-            &mut db,
-            &mut state,
+            db,
+            state,
             &seen,
             explicit,
-            first && req.id.is_some() && explicit.is_some() && req.message.is_none(),
+            auto.is_none()
+                && first
+                && req.id.is_some()
+                && explicit.is_some()
+                && req.message.is_none(),
         )?
         else {
             bail!(
@@ -218,17 +318,18 @@ pub async fn run(
         let exe = locate(next).context("executable disappeared")?;
         if state.provider.is_some_and(|old| old != next) && explicit.is_some() {
             let checkpoint = E::CheckpointCreated(state.files.approval()?);
-            db.append(&mut state, checkpoint.clone())?;
+            db.append(state, checkpoint.clone())?;
             report(state.id, &checkpoint);
         }
         let mut cancel_login = cancel.clone();
         let login = tokio::select! {
             _=cancel_login.wait_for(|c|*c)=>bail!("cancelled"),
+            _=tokio::time::sleep(remaining()?.min(Duration::from_secs(86400)))=>bail!("runtime budget exhausted"),
             login=tropical_providers::check_login(next,&exe)=>login,
         };
         if let Err(e) = login {
             db.append(
-                &mut state,
+                state,
                 E::Route(format!("blocked {next}: native login or API override")),
             )?;
             bail!("{next} subscription check failed: {e}");
@@ -238,20 +339,29 @@ pub async fn run(
             Project::open()?.render()? == p.render()?,
             "project policy changed, stopping"
         );
-        verify(p, &state)?;
-        let prompt = state.prompt(req.read_only_commands)?;
+        verify(p, state)?;
+        let mut prompt = state.prompt(req.read_only_commands)?;
+        if let Some(a) = auto {
+            let instruction = if a.commands.contains(&Category::Propose) {
+                " For incremental work include tropical_more:true in the JSON only when further edits are needed. Otherwise finish now."
+            } else {
+                " Inspection only. No changes or proposals. Reply in prose."
+            };
+            prompt.insert_str(prompt.find('\n').unwrap_or(0), instruction);
+        }
         let prior = state.files.proposed.clone();
         let scratch = state.files.stage()?;
         let job = Job {
             exe: &exe,
             cwd: scratch.path(),
             prompt: &prompt,
-            timeout: Duration::from_secs(config.timeout_seconds),
+            unattended: auto.is_some(),
+            timeout: Duration::from_secs(config.timeout_seconds).min(remaining()?),
             cancel: cancel.clone(),
         };
         let change = E::ProviderChanged(next);
         db.append_batch(
-            &mut state,
+            state,
             std::iter::once(change.clone())
                 .chain(req.read_only_commands.then_some(E::ReadOnlyCommandsAllowed)),
         )?;
@@ -270,7 +380,7 @@ pub async fn run(
                 // Snapshot finished writes in the same transaction as the tool result.
                 state.files.collect(scratch.path(), config, "")?;
             }
-            db.append(&mut state, event.clone())?;
+            db.append(state, event.clone())?;
             report(state.id, &event);
             Ok(())
         })
@@ -278,7 +388,7 @@ pub async fn run(
         let stream = match result {
             Ok(s) => s,
             Err(e) => {
-                db.append(&mut state, E::SessionInterrupted)?;
+                db.append(state, E::SessionInterrupted)?;
                 return Err(e);
             }
         };
@@ -294,7 +404,7 @@ pub async fn run(
                         | Failure::Network
                 )
             );
-        let collect = state.files.collect(
+        let mut collect = state.files.collect(
             scratch.path(),
             config,
             if stream.completed && stream.failure.is_none() && !uncertain {
@@ -303,7 +413,12 @@ pub async fn run(
                 ""
             },
         );
-        let verified = verify(p, &state);
+        let changed = state.files.proposed != prior;
+        if changed && auto.is_some_and(|a| !a.commands.contains(&Category::Propose)) {
+            state.files.proposed.clone_from(&prior);
+            collect = Err(anyhow::anyhow!("proposal outside automation policy"));
+        }
+        let verified = verify(p, state);
         // There must be no crash window in which an uncertain failure looks
         // retryable or a quota checkpoint lacks its cooldown.
         let interrupted = uncertain || collect.is_err() || verified.is_err();
@@ -330,14 +445,38 @@ pub async fn run(
             }
             events.push(E::TaskFailed(kind));
         }
+        let mut more = false;
+        let mut failed_check = false;
+        let expired = remaining().is_err() || *cancel.borrow();
+        if let Some(a) = auto
+            && !interrupted
+            && stream.failure.is_none()
+        {
+            turns += 1;
+            let trimmed = response.trim();
+            let payload = trimmed
+                .strip_prefix("```json")
+                .and_then(|t| t.strip_suffix("```"))
+                .unwrap_or(trimmed);
+            more = serde_json::from_str::<serde_json::Value>(payload)
+                .is_ok_and(|v| v["tropical_more"] == true);
+            let (passed, summary) = a.verify(&state.files);
+            failed_check = !passed;
+            events.push(E::Verification(summary));
+            if turns.is_multiple_of(a.checkpoint_every) {
+                events.push(E::CheckpointCreated(state.files.approval()?));
+            }
+        }
         events.push(if interrupted {
             E::SessionInterrupted
         } else if stream.failure.is_some() {
             E::CheckpointCreated(state.files.approval()?)
+        } else if more || failed_check || expired {
+            E::Progress
         } else {
             E::TaskCompleted
         });
-        db.append_batch(&mut state, events.iter().cloned())?;
+        db.append_batch(state, events.iter().cloned())?;
         for event in &events {
             if !matches!(event, E::ProposedDiff(_)) {
                 report(state.id, event);
@@ -352,9 +491,41 @@ pub async fn run(
                 stream.failure
             )
         }
+        ensure!(!expired, "runtime exhausted or cancelled");
+        ensure!(!failed_check, "required verification failed");
+        if let Some(a) = auto {
+            if changed && a.stop_on.contains(&Stop::Proposal) && (more || stream.failure.is_some())
+            {
+                bail!("proposal stop condition");
+            }
+            if more {
+                ensure!(changed, "no progress");
+                ensure!(turns < a.max_turns, "turn budget exhausted");
+                again = Some(next);
+                continue;
+            }
+            if stream.failure == Some(Failure::Outage)
+                && response.is_empty()
+                && !changed
+                && *retries < a.max_retries
+                && !a.stop_on.contains(&Stop::Outage)
+            {
+                *retries += 1;
+                again = Some(next);
+                let mut waiting = cancel.clone();
+                tokio::select! {
+                    _=waiting.wait_for(|v|*v)=>bail!("cancelled"),
+                    _=tokio::time::sleep(remaining()?.min(Duration::from_millis(250 * *retries as u64)))=>()
+                }
+                continue;
+            }
+        }
         if let Some(kind) = stream.failure {
             let router = &config.router;
             if kind.exhausted()
+                && auto.is_none_or(|a| {
+                    !a.stop_on.contains(&Stop::Quota) && seen.len() <= a.max_switches as usize
+                })
                 && !req.read_only_commands
                 && router.automatic_failover
                 && router.mode != Mode::Manual

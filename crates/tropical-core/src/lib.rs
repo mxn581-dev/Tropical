@@ -1,3 +1,5 @@
+mod automation;
+pub use automation::*;
 mod context;
 pub use context::{Context as SessionContext, note_category};
 mod config;

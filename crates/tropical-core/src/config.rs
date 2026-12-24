@@ -66,6 +66,8 @@ pub struct Config {
     pub constraints: Vec<String>,
     pub timeout_seconds: u64,
     pub retention_days: u32,
+    #[serde(default)]
+    pub automation: crate::Automation,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -96,6 +98,7 @@ impl Default for Config {
             constraints: vec![],
             timeout_seconds: 300,
             retention_days: 30,
+            automation: crate::Automation::default(),
         }
     }
 }
@@ -132,6 +135,7 @@ impl Project {
         } else {
             Config::default()
         };
+        config.automation.validate()?;
         ensure!(!config.router.allow_paid_api, "paid APIs unsupported");
         ensure!(
             (1..=86400).contains(&config.timeout_seconds),

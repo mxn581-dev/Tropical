@@ -8,6 +8,9 @@ use tokio::{
 use tropical_core::{Event, Failure};
 pub trait Adapter {
     fn args(&self) -> Vec<&'static str>;
+    fn unattended_args(&self) -> anyhow::Result<Vec<&'static str>> {
+        anyhow::bail!("no unattended adapter")
+    }
     fn input(&self, prompt: &str) -> String {
         prompt.into()
     }
@@ -25,6 +28,7 @@ pub struct Stream {
 }
 pub struct Job<'a> {
     pub exe: &'a Path,
+    pub unattended: bool,
     pub cwd: &'a Path,
     pub prompt: &'a str,
     pub timeout: Duration,
@@ -37,7 +41,11 @@ pub async fn execute(
 ) -> anyhow::Result<Stream> {
     let mut command = Command::new(job.exe);
     command
-        .args(adapter.args())
+        .args(if job.unattended {
+            adapter.unattended_args()?
+        } else {
+            adapter.args()
+        })
         .current_dir(job.cwd)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -74,6 +82,17 @@ pub async fn execute(
                 return Ok(Some(Failure::Malformed));
             }
             for event in adapter.translate(&v, &mut stream) {
+                if job.unattended
+                    && matches!(
+                        event,
+                        Event::ToolStarted(_) | Event::ToolCompleted(_) | Event::CommandExecuted(_)
+                    )
+                {
+                    emit(Event::PermissionRequested(
+                        "unattended tools blocked".into(),
+                    ))?;
+                    return Ok(Some(Failure::Denied));
+                }
                 let deny = matches!(event, Event::PermissionRequested(_));
                 emit(event)?;
                 if deny {
@@ -123,6 +142,7 @@ async fn hangs_are_bounded() {
     let (_tx, cancel) = watch::channel(false);
     let job = Job {
         exe: Path::new("/bin/sleep"),
+        unattended: false,
         cwd: Path::new("/tmp"),
         prompt: "",
         cancel,

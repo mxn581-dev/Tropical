@@ -40,3 +40,25 @@ share_handoff = false
 enabled = false
 subscription_confirmed = false
 share_handoff = false
+
+[automation]
+max_seconds = 900
+overnight_seconds = 28800
+max_turns = 8
+max_switches = 2
+max_retries = 1
+checkpoint_every = 1
+directories = ["."]
+providers = [
+    "claude",
+    "codex",
+    "antigravity",
+    "qwen",
+]
+commands = [
+    "inspect",
+    "propose",
+    "verify",
+]
+stop_on = []
+require = ["nonempty"]
