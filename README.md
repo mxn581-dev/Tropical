@@ -1,12 +1,7 @@
 <!-- seasonal-hero:start -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/branding/banner-light.svg">
-    <img width="100%" src="docs/assets/branding/banner.svg" alt="Tropical — Coco the palm tree on a small island at sunset">
-  </picture>
+  <img width="100%" src="docs/assets/branding/tropical-christmas.svg" alt="Tropical — Christmas Coco. Enjoy your vacation. We'll handle the agents.">
 </p>
-
-<h3 align="center">Enjoy your vacation. We'll&nbsp;handle&nbsp;the&nbsp;agents.</h3>
 <!-- seasonal-hero:end -->
 
 <p align="center">An open-source, subscription-aware coding agent orchestrator built in Rust.</p>
