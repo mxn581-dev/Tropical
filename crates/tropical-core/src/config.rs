@@ -69,6 +69,8 @@ pub struct Config {
     pub timeout_seconds: u64,
     pub retention_days: u32,
     #[serde(default)]
+    pub appearance: crate::Appearance,
+    #[serde(default)]
     pub automation: crate::Automation,
 }
 impl Default for Config {
@@ -101,6 +103,7 @@ impl Default for Config {
             constraints: vec![],
             timeout_seconds: 300,
             retention_days: 30,
+            appearance: crate::Appearance::default(),
             automation: crate::Automation::default(),
         }
     }

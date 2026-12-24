@@ -39,6 +39,16 @@ These are captures of the **installed executable** driven through Linux tmux pse
 
 ![Conversation, code and provider switch](terminal/100x30-conversation.png)
 
+### Seasonal Coco
+
+[Compare the three welcome screens at full size](terminal/coco-seasons.png). These are 80 × 26 captures from the installed Linux binary using a fixture provider. The temporary directory names are standardized. The New Year example uses a December override.
+
+![Default, Christmas and New Year welcome screens side by side](terminal/coco-seasons.png)
+
+Use [`/season preview`](configuration.md#seasonal-coco) to see all three versions together. The original Lagoon supplies the fronds, face, sunglasses, trunk and island. Half-block sprite layers add the accessories. See also the [compact versions at 62 × 19](terminal/coco-compact.png) and [seasonal README banners](branding.md#seasonal-banners).
+
+![Coco preview inside Tropical](terminal/coco-preview.png)
+
 ### Choosing Coco
 
 ![Five large and compact Coco designs](terminal/coco.png)

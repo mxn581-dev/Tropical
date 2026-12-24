@@ -1,5 +1,15 @@
 # Tropical terminal redesign verification
 
+## Seasonal Coco
+
+The Linux release matched the reinstalled executable byte for byte. Formatting, workspace Clippy with warnings denied, 34 Rust tests, 36 integration tests, 11 permission tests, installer checks, the startup benchmark and the four-size terminal tour passed. Calendar tests supplied dates around December 15, December 27, January 1 and January 6 in three different years. The tests include a century rollover. No system clock changes were needed.
+
+`python3 tests/season.py /tmp/coco` captures a temporary tmux session. Set `TROPICAL_BIN` to test an installed executable. The checks exercise the local date, manual selections, persistence across restart, preview and dismissal, live resizing, motion stopping on input and reduced motion. The [comparison images](terminal.md#seasonal-coco) render captured terminal cells. Provider discovery and replies use a fixture. In a separate 100 × 30 PTY, the installed Christmas welcome screen showed no additional redraw bytes and 0.00% CPU at process tick resolution over five seconds after the motion ended.
+
+Both seasonal SVGs were rendered locally at 1440 × 360 and visually inspected. Hosted GitHub rendering and native Windows or macOS terminals were outside this check.
+
+## Previous reports
+
 See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
 
 ## Permissions and reasoning effort

@@ -1,3 +1,5 @@
+mod appearance;
+pub use appearance::{Appearance, Edition, Season};
 mod automation;
 pub use automation::*;
 mod context;

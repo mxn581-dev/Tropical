@@ -7,7 +7,7 @@ use crossterm::event::{self, Event, KeyCode as Key, KeyEventKind, KeyModifiers a
 pub use picker::{COMMANDS, Choice};
 use ratatui::DefaultTerminal;
 use std::time::Duration;
-use tropical_core::clean;
+use tropical_core::{Appearance, Edition, clean};
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Mood {
     #[default]
@@ -36,6 +36,11 @@ pub struct Screen {
     pub route: String,
     pub permission: tropical_core::Permission,
     pub effort: tropical_core::Effort,
+    appearance: Appearance,
+    edition: Edition,
+    season_preview: bool,
+    effect_frame: u16,
+    effects_stopped: bool,
     review: Option<String>,
     review_top: u16,
     instructions: Option<String>,
@@ -102,6 +107,9 @@ impl Terminal {
     pub fn read(&mut self, u: &mut Screen, busy: bool) -> Result<Action> {
         self.paint(u)?;
         if !event::poll(Duration::from_millis(if busy { 20 } else { 1000 }))? {
+            if !busy {
+                u.welcome_tick();
+            }
             return Ok(Action::Tick);
         }
         match event::read()? {
@@ -117,6 +125,7 @@ impl Terminal {
             Event::Paste(s)
                 if u.picker.is_none() && u.confirmation.is_none() && u.review.is_none() =>
             {
+                u.stop_effects();
                 u.command_index = 0;
                 u.insert(&clean(&s.replace("\r\n", "\n").replace('\r', "\n")));
                 u.dirty = true;
@@ -124,6 +133,9 @@ impl Terminal {
             Event::Resize(..) => u.dirty = true,
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 u.dirty = true;
+                if u.picker.is_none() && u.confirmation.is_none() && u.review.is_none() {
+                    u.stop_effects();
+                }
                 let ctrl = k.modifiers.contains(Mod::CONTROL);
                 if u.review.is_some() {
                     if k.code == Key::Esc || (ctrl && k.code == Key::Char('c')) {
@@ -348,7 +360,60 @@ impl Terminal {
         Ok(Action::Tick)
     }
 }
+const LAST_FRAME: u16 = 8;
+
 impl Screen {
+    pub fn appearance(&mut self, settings: Appearance) {
+        let edition = settings.season.today();
+        if self.appearance != settings || self.edition != edition {
+            self.appearance = settings;
+            self.edition = edition;
+            self.effect_frame = 0;
+            self.effects_stopped = false;
+            self.refresh();
+        }
+    }
+
+    pub fn preview_seasons(&mut self) {
+        self.season_preview = true;
+        self.notice("Season preview · Esc to close");
+    }
+
+    fn welcome(&self) -> bool {
+        !self.session && self.lines.is_empty() && self.preview.is_empty()
+    }
+
+    fn stop_effects(&mut self) {
+        self.effects_stopped = true;
+        if self.season_preview {
+            self.season_preview = false;
+            self.notice("");
+        }
+    }
+
+    fn welcome_tick(&mut self) {
+        if !self.welcome()
+            || self.season_preview
+            || !self.input.is_empty()
+            || self.picker.is_some()
+            || self.review.is_some()
+            || self.confirmation.is_some()
+        {
+            return;
+        }
+        // Reuse the terminal's existing idle poll to catch local midnight.
+        self.appearance(self.appearance);
+        if self.edition != Edition::Lagoon
+            && self.appearance.seasonal_effects
+            && !self.appearance.reduced_motion
+            && !self.effects_stopped
+            && self.effect_frame < LAST_FRAME
+        {
+            self.effect_frame += 1;
+            self.refresh();
+        }
+    }
+
     pub fn review(&mut self, text: String) {
         self.review = Some(clean(&text));
         self.review_top = 0;

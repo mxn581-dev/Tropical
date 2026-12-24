@@ -41,6 +41,11 @@ enabled = false
 subscription_confirmed = false
 share_handoff = false
 
+[appearance]
+season = "auto"
+seasonal_effects = true
+reduced_motion = false
+
 [automation]
 max_seconds = 900
 overnight_seconds = 28800

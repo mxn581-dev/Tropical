@@ -15,6 +15,13 @@ pub const BLUE: Color = Color::Rgb(116, 185, 255);
 pub const BARK: Color = Color::Rgb(196, 122, 74);
 pub const SAND: Color = Color::Rgb(255, 208, 116);
 pub const INK: Color = Color::Rgb(10, 16, 18);
+pub const SNOW: Color = Color::Rgb(255, 252, 244);
+pub const GOLD: Color = Color::Rgb(255, 207, 74);
+pub const VELVET: Color = Color::Rgb(7, 9, 16);
+pub const SCARLET: Color = Color::Rgb(239, 51, 66);
+pub const CRANBERRY: Color = Color::Rgb(170, 29, 54);
+pub const FROST: Color = Color::Rgb(194, 222, 240);
+pub const AMBER: Color = Color::Rgb(203, 133, 32);
 pub fn color(c: Color) -> Color {
     static THEME: LazyLock<String> = LazyLock::new(|| {
         if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
@@ -31,10 +38,11 @@ pub fn color(c: Color) -> Color {
         "native" => match c {
             MINT => Color::Cyan,
             GREEN => Color::Green,
-            MANGO | BARK | SAND => Color::Yellow,
-            CORAL => Color::Red,
+            MANGO | BARK | SAND | GOLD | AMBER => Color::Yellow,
+            CORAL | SCARLET | CRANBERRY => Color::Red,
             BLUE => Color::Blue,
-            INK => Color::Black,
+            INK | VELVET => Color::Black,
+            SNOW | FROST => Color::White,
             _ => Color::Reset,
         },
         _ => c,

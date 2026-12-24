@@ -1,4 +1,5 @@
 use super::{Kind, Mood, Screen, coco, picker::Picker, theme::*};
+use coco::seasonal;
 use ratatui::{
     Frame,
     layout::{Margin, Rect},
@@ -6,6 +7,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Paragraph, Wrap},
 };
+use tropical_core::{Edition, Season};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -56,9 +58,55 @@ const MARK: [&str; 5] = [
     "  █   █  █  █   █ █     █ █     █   █ █",
     "  █   █  ▀█ ▀███▀ █     █ ▀███▄ █   █ ████",
 ];
-fn hero(f: &mut Frame, r: Rect) {
-    let compact = r.height < 11 || r.width < 69;
-    if r.width < 54 || r.height < 5 {
+fn gallery(f: &mut Frame, r: Rect) {
+    if r.width < 33 || r.height < 8 {
+        f.render_widget(
+            Line::from(span("Enlarge to preview Coco", MANGO)).centered(),
+            r,
+        );
+        return;
+    }
+    let compact = r.width < 72 || r.height < 16;
+    let w = r.width / 3;
+    let h = if compact { 7 } else { 15 };
+    for (i, (label, edition)) in [
+        ("Default", Edition::Lagoon),
+        ("Christmas", Edition::Christmas),
+        ("New Year", Season::NewYear.today()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let col = Rect::new(r.x + w * i as u16, r.y, w, r.height);
+        let area = center(col, w, h + 1);
+        seasonal::draw(
+            f,
+            center(band(area, 0, h), if compact { 10 } else { 24 }, h),
+            edition,
+            compact,
+            None,
+        );
+        f.render_widget(Line::from(span(label, MINT)).centered(), band(area, h, 1));
+    }
+}
+
+fn hero(f: &mut Frame, r: Rect, u: &Screen) {
+    let compact = r.height < seasonal::height(u.edition, false) || r.width < 69;
+    if r.width < 54 || r.height < seasonal::height(u.edition, true) {
+        if u.edition != Edition::Lagoon && r.height >= 7 {
+            let zone = center(r, r.width.min(50), 7);
+            seasonal::draw(f, zone, u.edition, true, None);
+            let caption = Rect::new(zone.x + 11, zone.y, zone.width - 11, zone.height);
+            f.render_widget(
+                Line::from(span("Tropical", MINT).bold()),
+                band(caption, 0, 1),
+            );
+            f.render_widget(
+                Paragraph::new(u.edition.greeting()).wrap(Wrap { trim: true }),
+                band(caption, 2, 5),
+            );
+            return;
+        }
         f.render_widget(
             Line::from(span("T R O P I C A L", MINT).bold()).centered(),
             band(r, r.height / 2, 1),
@@ -66,16 +114,20 @@ fn hero(f: &mut Frame, r: Rect) {
         return;
     }
     let zone = center(r, if compact { 54 } else { 69 }, r.height);
-    let art = coco::art(coco::SELECTED, compact);
-    f.render_widget(Paragraph::new(art), zone);
+    let effects = u.appearance.seasonal_effects.then_some(u.effect_frame);
+    let mut sprite = zone;
+    if compact && u.edition == Edition::Lagoon {
+        sprite.height = 5;
+    }
+    seasonal::draw(f, sprite, u.edition, compact, effects);
     let x = if compact { 12 } else { 27 };
     let mark = Rect::new(zone.x + x, zone.y, zone.width - x, zone.height);
-    let y = if compact { 0 } else { 2 };
+    let y = if compact { 0 } else { (r.height - 7) / 2 };
     for (i, line) in MARK.iter().enumerate() {
         f.render_widget(Line::from(span(*line, MINT)), band(mark, y + i as u16, 1));
     }
     f.render_widget(
-        Line::from(span("Welcome. What shall we build?", PAPER)),
+        Line::from(span(u.edition.greeting(), PAPER)),
         band(mark, y + 6, 1),
     );
 }
@@ -562,7 +614,7 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         overlay(f, area, p);
         return;
     }
-    let welcome = !u.session && u.lines.is_empty() && u.preview.is_empty();
+    let welcome = u.welcome();
     let w = area.width.min(if welcome { 82 } else { 92 });
     let edit = rows(&format!("{}▏", u.input), w - 7)
         .clamp(1, 5)
@@ -570,8 +622,21 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         + 2;
     let recent = u.recent.len() as u16;
     let extra = if recent == 0 { 0 } else { recent + 2 };
-    let hero_h = if area.height >= 11 + edit + 5 + extra && w >= 69 {
-        11
+    let full = if u.season_preview {
+        16
+    } else {
+        seasonal::height(u.edition, false)
+    };
+    let padding = if u.edition == Edition::Lagoon && !u.season_preview {
+        5
+    } else {
+        4
+    };
+    let room = area.height.saturating_sub(edit + padding + extra);
+    let hero_h = if w >= 69 && room >= full {
+        full
+    } else if u.season_preview {
+        8
     } else {
         7
     };
@@ -591,10 +656,27 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         if commands {
             palette(f, band(r, 0, prompt), u)
         } else {
-            hero(f, band(r, 0, prompt.saturating_sub(1)))
+            let header = band(r, 0, prompt.saturating_sub(1));
+            if u.season_preview {
+                gallery(f, header);
+            } else {
+                hero(f, header, u)
+            }
         }
     } else {
-        conversation(f, band(r, 0, prompt.saturating_sub(1)), u);
+        let gallery_h = if u.season_preview {
+            hero_h.min(prompt.saturating_sub(4))
+        } else {
+            0
+        };
+        if u.season_preview {
+            gallery(f, band(r, 0, gallery_h));
+        }
+        conversation(
+            f,
+            band(r, gallery_h, prompt.saturating_sub(gallery_h + 1)),
+            u,
+        );
         if commands {
             let pop = band(r, prompt.saturating_sub(9), 9);
             f.render_widget(ratatui::widgets::Clear, pop);
@@ -751,4 +833,89 @@ fn welcome_and_permission_limits() {
             screen.confirmation.as_ref().unwrap()
         ));
     }
+}
+
+#[test]
+fn seasonal_layouts_keep_the_prompt_and_lagoon_face() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for edition in [
+        Edition::Lagoon,
+        Edition::Christmas,
+        Edition::NewYear {
+            year: 2042,
+            countdown: false,
+        },
+    ] {
+        let mut screen = Screen {
+            edition,
+            ..Screen::default()
+        };
+        for (w, h) in [(32, 12), (42, 19), (60, 20), (80, 24), (100, 30)] {
+            let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+            for preview in [false, true] {
+                screen.season_preview = preview;
+                terminal.draw(|f| draw(f, &screen)).unwrap();
+                let frame = terminal
+                    .backend()
+                    .buffer()
+                    .content
+                    .iter()
+                    .map(|c| c.symbol())
+                    .collect::<String>();
+                assert!(frame.contains("❯") && frame.contains("Ask a"), "{w} × {h}");
+                if !preview && w >= 60 {
+                    assert!(frame.contains(&edition.greeting()));
+                    if w >= 80 {
+                        assert!(frame.contains("▜███▀███▛") && frame.contains("╰─╯"));
+                        if matches!(edition, Edition::NewYear { .. }) {
+                            assert!(frame.contains("2042"));
+                        }
+                    } else {
+                        assert!(frame.contains("▜█▀█▛"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn motion_is_bounded_and_welcome_only() {
+    use tropical_core::Appearance;
+    for (effects, reduced) in [(true, false), (true, true), (false, false)] {
+        let mut u = Screen::default();
+        u.appearance(Appearance {
+            season: Season::Christmas,
+            seasonal_effects: effects,
+            reduced_motion: reduced,
+        });
+        u.dirty = false;
+        u.welcome_tick();
+        assert_eq!(u.dirty, effects && !reduced);
+        for _ in 0..20 {
+            u.welcome_tick();
+        }
+        u.dirty = false;
+        u.welcome_tick();
+        assert!(!u.dirty);
+        assert_eq!(
+            u.effect_frame,
+            if effects && !reduced {
+                super::LAST_FRAME
+            } else {
+                0
+            }
+        );
+    }
+    let mut u = Screen::default();
+    u.appearance(Appearance {
+        season: Season::NewYear,
+        ..Appearance::default()
+    });
+    u.session = true;
+    u.welcome_tick();
+    u.session = false;
+    u.stop_effects();
+    u.welcome_tick();
+    assert_eq!(u.effect_frame, 0);
 }

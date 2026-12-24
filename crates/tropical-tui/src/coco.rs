@@ -97,3 +97,5 @@ pub fn art(i: usize, compact: bool) -> Vec<Line<'static>> {
     ]));
     lines
 }
+
+pub(crate) mod seasonal;

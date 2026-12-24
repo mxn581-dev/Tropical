@@ -28,6 +28,29 @@ Use `tropical note ID CATEGORY "text"` to attach user observations. Categories a
 
 `tropical usage --claude` asks for first-party auth mode and plan. `--antigravity` displays model-group windows, while local balance reflects only cooldowns and cached routing data. `--codex` displays the reported plan and windows. Native reports can be requested even when inference is disabled. These operations start native processes and may contact their services. Qwen has no verified machine-readable subscription balance here. A CLI version check makes no account query.
 
+## Seasonal Coco
+
+Type `/season` to open the picker. The optional appearance section in the external project configuration has these defaults.
+
+```toml
+[appearance]
+season = "auto"
+seasonal_effects = true
+reduced_motion = false
+```
+
+| Command | Welcome screen |
+| --- | --- |
+| `/season auto` | Use the local calendar. Christmas runs December 15–26 and New Year runs December 27–January 5, inclusive. All other dates use Lagoon. |
+| `/season christmas` | Santa hat, lights and a gift on the sand. |
+| `/season new-year` | Black and gold party hat. December looks ahead to the following year. In other months a manual selection celebrates the current year. |
+| `/season default` | Keep the original Lagoon artwork year-round. |
+| `/season preview` | Compare all three editions without saving. Esc or typing closes the preview. |
+
+Choices persist per workspace. A change during a conversation takes effect when you return to the welcome screen with `/new`. The idle welcome screen checks for a local date change. The full-size New Year hat shows the celebration year. Smaller terminals use simpler accessories, reserving space for the editor.
+
+Snow or confetti moves for up to eight one-second steps on the full-size welcome screen. Typing stops movement. Set `reduced_motion = true` for static decoration or `seasonal_effects = false` to remove the particles. Neither setting removes the accessories. [See the terminal captures](terminal.md#seasonal-coco).
+
 ## Unattended proposals
 
 Older policies may omit the entire automation table. The default values appear in the [generated template](../examples/config.toml). Edit the existing section, or add it once to a 0.2 policy. For example, for edits under src only, with Claude and Codex already enabled individually and consented to sharing:

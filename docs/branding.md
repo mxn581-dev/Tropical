@@ -28,6 +28,14 @@ The reference review covered the banner and centered introduction in [Hermes Age
 
 Use deep lagoon `#091815` and terminal charcoal `#101617` behind the lettering. Mint `#62E6BC`, turquoise `#34D5C5`, palm green `#37B879` and ocean blue `#409CCF` form the cool palette. Keep mango `#FFB454`, coral `#FF8075` and sand `#FFD580` for highlights. Terminal text uses `#E6EFED`.
 
+### Seasonal banners
+
+The original [dark](assets/branding/banner.svg) and [light](assets/branding/banner-light.svg) heroes remain the README defaults. These standalone variants include the tagline and use the existing sunset artwork. The New Year banner commemorates 2027. The [terminal version](terminal.md#seasonal-coco) calculates the year from the local calendar.
+
+![Christmas Coco at sunset](assets/branding/tropical-christmas.svg)
+
+![New Year 2027 Coco at sunset](assets/branding/tropical-new-year-2027.svg)
+
 ## Full-page README previews
 
 | Viewport | Light | Dark |

@@ -63,6 +63,7 @@ Type `/help` for the full reference. Enter sends, Ctrl-J inserts a newline, Up/D
 
 |Action|Command|
 |---|---|
+|Change Coco’s appearance|Use [`/season`](configuration.md#seasonal-coco) to choose a seasonal override or `/season preview` to compare editions.|
 |Choose reasoning effort|Open `/effort`, set `/effort high` or use `/effort reset` to return to the provider default. The [CLI option and native mappings](permissions.md#reasoning-effort) also apply to resumed conversations.|
 |Review workspace permissions|Use `/permissions` to choose a profile and `/changes` to inspect pending and applied edits. In Ask mode, open `/approve` for review. See [recovery](permissions.md#review-and-recovery) for undo and restore.|
 |Review access|Use `/setup` to select a project default in manual mode before starting a session. F5 in the picker refreshes native status and requests Codex quota.|

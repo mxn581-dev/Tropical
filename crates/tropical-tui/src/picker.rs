@@ -8,6 +8,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/setup", "Review project access and manual default"),
     ("/usage", "See quota and token reports"),
     ("/models", "Browse allowed models"),
+    ("/season", "Choose or preview seasonal Coco"),
     ("/effort", "Choose reasoning effort for this session"),
     ("/status", "Show the current session or project"),
     ("/permissions", "Choose permissions · Shift-Tab cycles"),

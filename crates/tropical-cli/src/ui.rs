@@ -10,6 +10,7 @@ use tropical_tui::{Action, Mood, Screen, Terminal};
 use uuid::Uuid;
 
 fn metadata(u: &mut Screen, p: &Project) -> Result<()> {
+    u.appearance(p.config.appearance);
     u.paths = p.config.files.clone();
     u.cwd = clean(&p.root.display().to_string());
     u.route = format!("{:?}", p.config.router.mode);
@@ -111,6 +112,7 @@ fn help() -> String {
 /route POLICY    /memory CATEGORY TEXT    /sessions SEARCH
 /permissions plan | ask | auto-edit | auto | full | reset
 Shift-Tab cycles ordinary profiles. /approve reviews the next operation.
+/season auto | christmas | new-year | default | preview
 /effort default | low | medium | high | xhigh | max · model dependent
 
 # Keys
@@ -186,6 +188,38 @@ async fn command(
     let mut db = open(p)?;
     match cmd {
         "/help" => u.say(help()),
+        "/season" if arg.is_empty() => u.pick(
+            "Seasonal Coco",
+            [
+                ("Auto       Local calendar", "auto"),
+                ("Christmas  Santa hat and lights", "christmas"),
+                ("New Year   Black and gold", "new-year"),
+                ("Default    Original Lagoon", "default"),
+                ("Preview    Compare editions", "preview"),
+            ]
+            .into_iter()
+            .map(|(label, key)| (label.into(), format!("/season {key}")))
+            .collect(),
+        ),
+        "/season" if arg == "preview" => u.preview_seasons(),
+        "/season" => {
+            let season = match arg {
+                "auto" => Season::Auto,
+                "christmas" => Season::Christmas,
+                "new-year" => Season::NewYear,
+                "default" => Season::Default,
+                _ => bail!("Use /season auto, christmas, new-year, default or preview"),
+            };
+            let _lock = writer(p)?;
+            let mut latest = Project::open()?;
+            ensure!(latest.dir == p.dir, "Workspace changed");
+            latest.config.appearance.season = season;
+            latest.save(!latest.path().try_exists()?)?;
+            *p = latest;
+            u.appearance(p.config.appearance);
+            let where_shown = if u.session { " · /new to view" } else { "" };
+            u.notice(format!("Season saved · {arg}{where_shown}"));
+        }
         "/effort" if arg.is_empty() => u.effort_picker(),
         "/effort" => {
             let level: Effort = arg.parse().map_err(anyhow::Error::msg)?;
