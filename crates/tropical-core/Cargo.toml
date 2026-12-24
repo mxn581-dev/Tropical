@@ -1,0 +1,12 @@
+[package]
+name = "tropical-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+toml.workspace = true
+tempfile.workspace = true
+blake3.workspace = true
