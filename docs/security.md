@@ -8,7 +8,7 @@ Tropical is intended for a single user on a trusted workstation. Treat both the 
 2. Review the external TOML allowlist, selected text files and constraints. Give each enabled provider only the information you are permitted to send. A provider receives the objective, selected content, user notes, recent context and Git metadata. The same grant applies to the initial run and every switch.
 3. Decide which providers may receive one another's context. Grant sharing only across CLIs for which you have verified equivalent external privileges. Do not enable failover where the next CLI has wider native access.
 
-Tropical never requests credentials, selects a paid API, rotates accounts, buys credits or elevates privileges. It blocks common API override variables, checks native Claude and Codex login modes, requests Qwen subscription mode and requires visible Antigravity quota groups without an Individual tier marker. It sends task input over stdin to native programs, which inherit the parent environment for their own authentication. It cannot determine whether a native CLI will bill a saved key or charge excess usage. `subscription_confirmed` is user attestation. The shell may save CLI arguments, including objectives, in history. Prefer terminal input for private prompts.
+Tropical never requests credentials, selects a paid API, rotates accounts, buys credits or elevates privileges. It blocks common API override variables, checks native Claude and Codex login modes, requests Qwen subscription mode and requires signed-in Antigravity status, visible quota groups and a recognized Pro or Ultra tier. It sends task input over stdin to native programs, which inherit the parent environment for their own authentication. It cannot determine whether a native CLI will bill a saved key or charge excess usage. `subscription_confirmed` is user attestation. The shell may save CLI arguments, including objectives, in history. Prefer terminal input for private prompts.
 
 ## Execution
 
@@ -28,3 +28,9 @@ Closed sessions without proposed edits are eligible for automatic retention clea
 ## Recovering
 
 `tropical export` is sensitive. Review it locally along with `tropical diff` and external tool effects. Running or interrupted sessions require `--reviewed` on resume. That flag acknowledges your reconciliation. It cannot make a remote side effect exactly-once. If repository bytes changed, preserve your edits and start a fresh session with verified facts. Never revert unknown changes just to satisfy the baseline check. A provider with unknown capacity remains unknown until actual evidence arrives.
+
+## Unattended boundaries
+
+Automation restricts Tropical to inspection, proposals and local text checks. Codex additionally receives --disable shell_tool. Antigravity is excluded. Observed tool requests stop unattended execution. A tool event can be reported after an effect, so this is defense in depth alongside native permissions. A malicious or misconfigured CLI can still act outside scratch. No automated approval is sent. Configure only subscription-backed models and disable external overages yourself. Review edits and run appropriate project tests in a trusted environment before relying on results.
+
+Ctrl-G explicitly sends the filtered last reply to the terminal clipboard via OSC 52. Use only with a trusted terminal. Clipboard history, multiplexers and remote sessions can expose it. The renderer never reads the clipboard. Native usage queries save filtered labels and quota information in local SQLite, including after the display cache expires.

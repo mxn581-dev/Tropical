@@ -1,3 +1,22 @@
+# Provider capabilities for 0.3.0
+
+See the [December 23 live audit and filtered event extracts](field-check.md). The first two attempts used the existing 0.2.0 binary and the third used the 0.3.0 development build. All automated integration tests use stand-ins on a private PATH.
+
+|Capability|Claude Code 2.1.352|Codex 0.180.0|Qwen Code 0.30.3|Antigravity 1.6.3|
+|---|---|---|---|---|
+|Native account evidence|Live claude.ai Pro|Live ChatGPT prolite|Subscription mode, tier unknown|Live signed in, Individual|
+|Inference and selected-file proposal|Live fallback|Live unattended turn|Weekly refusal only|Fixture only, subscription unconfirmed|
+|Automatic quota routing|Live receiver|Live next session after cooldown|Live source and later skip|No live transfer|
+|Stream display|Deltas simulated, complete reply live|Live blocks|Diagnostic suppressed live, success simulated|Deltas and steps simulated|
+|Limits|Conditional events simulated|Live weekly report|Weekly exhaustion, amount and reset unknown|Live weekly and 5h groups|
+|Model|Live claude-opus-5-5|No model reported|Live qwen4-max on rejection|Live list, selection unverified|
+|Unattended tool restrictions|Restricted empty tool list|Read-only and shell_tool disabled|Plan, safe mode and zero calls|Excluded, no verified tool-off mode|
+|Explicit native command|Unsupported|Previously verified on reviewed follow-up|Unsupported|Unsupported|
+
+Model overrides use configured native identifiers and are fixture-tested. An accepted identifier does not establish billing or model availability. Native session resume is unsupported. Tropical reconstructs context on each attempt. CLI-specific login checks, local process control, and provider-supplied status cannot establish remote cancellation, actual invoicing or universal isolation. See [security](security.md).
+
+---
+
 # Provider validation for 0.2.0
 
 23 December 2026, Pacific time. Linux x86-64 under WSL. All four programs were found on PATH. Versions, help and native account queries were checked from temporary directories. Inference used separate synthetic Git checkouts and temporary Tropical policies. The [event extract](live-evidence.json) lists Unix seconds, event names and selected non-sensitive values in SQLite sequence order. It omits routing chatter, prompts, reply bodies, native IDs, stderr, account identifiers and raw protocol objects.

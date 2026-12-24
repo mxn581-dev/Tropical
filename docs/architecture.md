@@ -1,5 +1,14 @@
 # Architecture decisions
 
+## Changes in 0.3.0
+
+The persisted session adds optional fields with Serde defaults. No database reset is needed when opening v0.2 journals. New event variants are forward additions. Preserve a separate database copy if you expect to downgrade. Filtered account observations are stored separately. The dashboard joins success, failure and model events by attempt UUID across retained project history.
+
+Context compaction runs in the event projection. Original and current objectives, constraints, structured notes, current selected bytes and in-flight tools are independent of the rolling transcript. Proposal messages contribute paths and progress to that transcript. Exceeding ten entries folds all but four into 120-byte excerpts per message. Four chapters at a time become shorter first/last excerpts, keeping three such archive entries. Only the most recent eight provider and failure entries are included, while sharing checks consult every prior provider. Full normalized records remain local subject to redaction, size limits and configured retention.
+
+A bounded run shares the ordinary writer lock, preflight and completion transaction. Repeated steps and outage retries re-enter routing with the same provider, fresh policy and baseline checks, and remaining time. Quota switches consume both the configured router and automation budgets. No model controls those limits. The final report accompanies a digest checkpoint under the same writer lock. An abrupt kill can preempt that report. The last committed projection and interruption gates remain authoritative.
+
+
 ## Changes in 0.2.0
 
 The original milestones below describe 0.1. The [current audit](verification.md) and [live matrix](provider-capabilities.md) supersede their verification claims. The driver rechecks native login where supported, policy and selected bytes before launch. A selected manual transfer records a checkpoint before the next provider starts. Normalized terminal events, proposals, cooldown and outcome commit together. Optional previews are transient. Completed assistant messages form the durable dialogue. Local reconstruction preserves the objective and selected files. A one-turn Codex option permits explicitly requested native read-only commands on completed, reviewed sessions.

@@ -1,6 +1,6 @@
 # Configuration
 
-Use `tropical init` and edit the path printed by `tropical config`. The [complete default](../examples/config.toml) is valid TOML. All fields in that template are required. Unknown fields are rejected. The canonical launch directory identifies the project. Different launch directories have different sessions. Storage defaults to `$HOME/.tropical/<project-hash>` on Unix and `%LOCALAPPDATA%\.tropical\<project-hash>` on Windows. Set `TROPICAL_HOME` to a trusted absolute directory outside the checkout to change the parent.
+Use `tropical init` and edit the path printed by `tropical config`. The [complete default](../examples/config.toml) is valid TOML. The automation section is optional. Unknown fields are rejected. The canonical launch directory identifies the project. Different launch directories have different sessions. Storage defaults to `$HOME/.tropical/<project-hash>` on Unix and `%LOCALAPPDATA%\.tropical\<project-hash>` on Windows. Set `TROPICAL_HOME` to a trusted absolute directory outside the checkout to change the parent.
 
 |Setting|Semantics|
 |---|---|
@@ -23,7 +23,40 @@ Use `tropical init` and edit the path printed by `tropical config`. The [complet
 
 Cooldowns are local to each project. A known reset is compared with Unix time in seconds. An unknown reset excludes a provider until an explicit CLI retry succeeds. Verify recovery first, then use `tropical resume ID --provider NAME` on unfinished work without a new message. Known active cooldowns and fresh zero headroom still block that retry. No automatic retry timer runs. Local token counts cover reported events in the selected session. Missing counts are unknown. Use `tropical usage --antigravity` for an explicit native report.
 
-Use `tropical note ID CATEGORY "text"` to attach user observations. Categories are completed, outstanding, decision, test, failure, rejected, hypothesis, next and constraint. The latest twelve per category go into handoffs, with each limited to 1024 bytes. Provider responses are labelled unverified. No private reasoning or automatic model summary is required.
+Use `tropical note ID CATEGORY "text"` to attach user observations. Categories are completed, outstanding, decision, test, failure, rejected, hypothesis, next, constraint, architecture, implementation and reference. The latest twelve per category go into handoffs, with each limited to 1024 bytes. Provider responses are labelled unverified. No private reasoning or automatic model summary is required.
 
 
 `tropical usage --claude` asks for first-party auth mode and plan. `--antigravity` displays model-group windows, while local balance reflects only cooldowns and cached routing data. `--codex` displays the reported plan and windows. Native reports can be requested even when inference is disabled. These operations start native processes and may contact their services. Qwen has no verified machine-readable subscription balance here. A CLI version check makes no account query.
+
+## Unattended proposals
+
+Older policies may omit the entire automation table. The default values appear in the [generated template](../examples/config.toml). Edit the existing section, or add it once to a 0.2 policy. For example, for edits under src only, with Claude and Codex already enabled individually and consented to sharing:
+
+```toml
+[automation]
+max_seconds = 600
+overnight_seconds = 14400
+max_turns = 6
+max_switches = 1
+max_retries = 1
+directories = ["src"]
+providers = ["claude", "codex"]
+commands = ["inspect", "propose", "verify"]
+stop_on = ["outage"]
+require = ["changed", "nonempty", "json", "no_trailing_space"]
+checkpoint_every = 2
+```
+
+* `run --auto` and `run --overnight` use the same controls. Only the time ceiling differs (default 900 or 28800 seconds, configurable 1–86400). Neither changes router settings. For quota switches the router must also allow failover. Both switch limits apply. Each provider process is still capped by timeout_seconds. Login and retry waits consume the budget. Local file, Git, cleanup and SQLite calls can add time outside the timer.
+* Every selected file must be in a listed directory. A dot means the whole launch directory subject to the exact file allowlist. Provider restrictions also intersect the normal policy. An empty provider array allows none. Antigravity is currently excluded from unattended dispatch.
+* The only command categories are inspect (required), propose (accept selected text replacements) and verify (required for checks). No unattended shell commands, generated tests or scripts. Verification checks the proposed files in memory. Changed requires at least one proposal. Nonempty rejects blank replacements. Json parses proposed .json files. No_trailing_space rejects whitespace at line ends. Without changed, a prose answer can pass. An empty require array requests no verification. These checks cannot prove correctness.
+* A model can return a JSON replacement with `"tropical_more":true` to request another step. Only changed proposals can continue. Successful steps count toward max_turns, default eight. A final response ends work immediately. Only a reported service outage without text or changes can retry, at most max_retries times (0–10). Ordinary rate limits, auth failures, network uncertainty, permission requests and failed checks stop the run. Optional stop_on values are proposal (stop before continuing a changed proposal), outage (no retry), and quota (no switch). Checkpoint frequency is in successful steps. Failures and final reports include a checkpoint independently.
+* Inspect `tropical export ID` and `tropical diff ID`. A stopped unattended session retains its mode on `tropical resume ID`, with current policy and a fresh invocation budget. Use an explicit --provider to choose the same provider again, subject to the gates. Only resume interrupted work with --reviewed after checking effects. A completed session returns to ordinary interactive use. No auto-apply or unattended bypass of cooldowns.
+
+## Models, context and reports
+
+Under a provider section, optional `models = ["example-model"]` lists only IDs authorized for that CLI. Replace the example with a subscription-backed ID. Letters, digits, dots, underscores and hyphens are permitted with an alphanumeric first character. Omitting it keeps the native default available. `--provider NAME --model ID` pins only that provider for this invocation. Automatic fallback uses the recipient's default. The interactive picker retains a selection between turns until changed or cleared.
+
+`tropical context ID` shows original and current objectives, files, compaction counts and serialized handoff bytes. When a single-turn, single-model Claude report supplies all input and cache counts and model capacity, it also shows their ratio as counts. Aggregate session tokens are never treated as a current context percentage. `tropical memory ID` displays structured entries. The terminal accepts `/memory decision keep the parser pure` and the other note categories, including architecture, implementation and reference. Keep each note under 1024 bytes. Constraint entries are pinned, with excess rejected after twelve. Other categories roll over at twelve. Prior messages remain in the local journal until normal retention. Set retention_days to zero for indefinite history.
+
+`status`, `usage` and `/usage` read local history. Explicit `status --refresh` requests available native reports without inference. The sanitized summaries are displayed for five minutes with observation times. A failed refresh can leave the previous stamped observation visible. Only Codex numeric reports influence headroom routing. Other percentages describe specific observed windows. Eligibility describes the selected or latest session and current router, subject to fresh permission and login checks. A new session has no prior sharing restrictions.

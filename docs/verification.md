@@ -1,3 +1,79 @@
+# Tropical 0.3.0 verification
+
+23 December 2026 Pacific time, Linux x86-64 under WSL, stable Rust 1.100.1. [Live evidence](field-check.md) and the [capability matrix](provider-capabilities.md) separate native account and inference observations from the simulations below.
+
+## What to rely on
+
+The reviewed workflow is usable for small explicitly selected text files. The genuine Qwen → Claude recovery ran on 0.2.0. A 0.3.0 development invocation read its cooldown and ran one unattended Codex step. No limit was induced, no real failed request was repeated, and no provider settings were changed. The final release has fixture coverage of those paths. This is not evidence of full-night reliability, universal provider support, or remote exactly-once execution.
+
+## Automated checks
+
+* Formatting and workspace Clippy with warnings denied passed. All 23 Rust tests and 36 Linux integration tests passed on the development tree, with integration repeated against the locked release and installed binary. Installer tests cover a first install, identical reinstall, conflict refusal, backed-up replacement and symlink refusal. The installed executable matched the release byte for byte. The packaged configuration matched generated defaults.
+* Temporary Git repositories and a separate PATH exercised real subprocesses with synthetic streams. Coverage includes quota cooldowns across invocations, automatic and explicit transfers, API and subscription blocks, revoked consent, approvals, known reset refusal, malformed streams, network failure, active-operation interruption, timeouts, cancellation and process-group cleanup, application SIGKILL during writes and fallback, and reopening committed proposals. An injected SQLite transaction abort checks event/projection/cooldown rollback. A separate process exited inside an uncommitted UPDATE. The original projection survived and integrity_check returned ok. Two concurrent project roots retained distinct objectives and baselines. Same-project concurrent writers are refused.
+* Automation fixtures cover incremental proposals, stop-on-proposal, retry, switch, turn and runtime ceilings, directory and provider restrictions, inspection-only refusal of edits, required-change verification, explicit resume and permission stops. Overnight coverage uses short tasks only.
+* Windows x86_64-pc-windows-msvc cross-target Clippy passed with blake3/pure and LIBSQLITE3_SYS_USE_PKG_CONFIG=1. Windows linking, terminal rendering and provider operations were not exercised. No remote CI or push.
+
+## Fifty sequential simulated transfers
+
+`Handoff.test_long_session` starts at zero, then alternates a Python provider fixture between Claude and Codex on each of 51 different objectives. Five attempts end with a network failure during an open file operation. Ordinary resume is refused. Reviewed continuation proceeds from the last staged value. Four explicit compactions supplement automatic compaction.
+
+|Measurement|Release observation|
+|---|---|
+|Receiver checks|50/50 valid original goals, step transitions, instructions, prior file bytes, checkpoints and nine structured memory fields|
+|Duplicate staged changes|0 extra file events, 51 distinct increments and 51 assistant replies. The five interrupted attempts were explicitly retried.|
+|Retained history|507 events including 51 user messages and five interruptions. The checkout remained unchanged.|
+|Actual successful receiver prompts|3,047 bytes median, 4,378 maximum, including file text and instructions|
+|Successful resume latency|155.8 ms median and 166.2 ms p95 installed. A run alongside builds and tests measured 196.5 ms median and 365.6 ms p95.|
+
+Latency includes CLI startup, Git, sign-in fixtures, process launch and durable writes. It excludes manual reconciliation time, failed attempts and real inference. The guard checks every passed anchor with a known answer. It does not measure semantic understanding, exact recall of arbitrary conversation, or duplication of remote work. Chapter excerpts are lossy. Pin critical facts and consult the full journal when needed.
+
+## Local performance
+
+Single release samples on the same host before and during development. Startup used a 100 × 30 Linux PTY, 20 warm launches and five seconds idle. The core example uses synthetic 13 KiB text and 2,000 repeated assistant events. The figures are sensitive to filesystem and build contention.
+
+|Measurement|0.2.0 rerun|0.3.0|
+|---|---:|---:|
+|First launch to help hint|54.38 ms|51.20 ms|
+|Warm median / p95|10.45 / 11.02 ms|10.72 / 12.22 ms|
+|Idle resident memory|8,768 KiB|8,924 KiB|
+|Idle CPU at tick resolution|0.00%|0.00%|
+|Durable events per second|379|351|
+|SQLite growth|933,888 B|954,368 B|
+|Checkpoint serialization|25.50 µs|40.36 µs|
+|Handoff preparation|42.13 µs|37.97 µs|
+|Handoff size|17,022 B|18,544 B|
+|Capture, prepare and stage|12.42 ms|12.40 ms|
+|Reopen and load|953.95 µs|926.77 µs|
+
+The richer projection coincided with 7.4% lower sustained write throughput, 58% slower checkpoint serialization and 8.9% larger handoffs on this repeated-message sample. Warm startup p95 increased 1.20 ms. These single runs cannot isolate causality. The local dashboard scans retained records and may slow down in very large journals.
+
+## Terminal review
+
+I compared documented interaction patterns from [OpenCode](https://opencode.ai/docs/tui/), [Claude Code](https://code.claude.com/docs/en/interactive-mode) and [Pi](https://pi.dev/docs/latest/keybindings) with Tropical's editor, session flow, activity feedback and recovery. Version 0.2 required typing provider names and copying session IDs, used Up/Down only for history, and re-rendered the entire visible transcript on each preview. Version 0.3 adds filterable pickers, path and command completion, vertical editing, session prompt recall, explicit OSC 52 copy, mouse scrolling and smaller redraws. The charcoal background, mint headings and palm, mango selection and coral warnings remain consistent. The failover view shows the unknown reset and checkpoint during routing.
+
+[Five reproducible previews](terminal.md) use the actual renderer and synthetic state. The PTY test covers switching, paste, streaming, reopening, picker navigation, completion and note entry. The test backend exercises narrow and wide sizes. A release burst of 10,000 messages plus 10,000 deltas across 100 frames took 298 ms on the in-memory backend. This excludes terminal transport, SQLite and inference. Mouse events, clipboard delivery and subjective flicker were not measured on a physical terminal. Clipboard support depends on the terminal and multiplexer. Mouse capture may require Shift for host selection. Highlighting is heuristic, edits are Unicode code-point based, tool folding is global and Codex/Qwen refresh by message. Explicit native reports can briefly block terminal input.
+
+## Reproduce without inference
+
+```sh
+cargo fmt --all
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build
+python3 tests/integration.py
+python3 tests/install.py
+cargo build --release --workspace --locked
+TROPICAL_BIN=target/release/tropical python3 tests/integration.py
+python3 tests/startup.py
+cargo run --release --locked -p tropical-core --example measure
+cargo test --release -p tropical-tui burst_rendering -- --nocapture
+```
+
+The earlier 0.2.0 audit follows for historical comparison.
+
+---
+
 # Tropical 0.2.0 audit and verification
 
 23 December 2026 Pacific time. Ubuntu 24.04.5 x86-64 on WSL2, stable Rust 1.100.1. The [capability matrix](provider-capabilities.md) covers live results separately from the tests below. The [filtered event extract](live-evidence.json) preserves the order and outcomes observed during development.
