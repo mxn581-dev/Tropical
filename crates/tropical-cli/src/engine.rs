@@ -21,6 +21,7 @@ pub fn open(p: &Project) -> Result<Store> {
 }
 
 pub struct Request {
+    pub permission: Permission,
     pub id: Option<Uuid>,
     pub autonomous: Option<bool>,
     pub model: Option<String>,
@@ -29,7 +30,7 @@ pub struct Request {
     pub reviewed: bool,
     pub read_only_commands: bool,
 }
-fn policy(p: &Project) -> Result<String> {
+pub fn policy(p: &Project) -> Result<String> {
     let c = &p.config;
     Ok(serde_json::to_string(&(
         &c.files,
@@ -142,9 +143,22 @@ pub async fn run(
     let started = std::time::Instant::now();
     let mut db = open(p)?;
     let _guard = writer(p)?;
+    let (_, trusted) = db.preference(p)?;
+    ensure!(
+        req.permission <= Permission::Ask || trusted,
+        "workspace trust required · tropical trust"
+    );
+    ensure!(
+        !req.read_only_commands || req.permission != Permission::Plan,
+        "Plan forbids command follow-ups"
+    );
     db.prune_except(p.config.retention_days, req.id)?;
     let mut state = if let Some(id) = req.id {
         let mut s = db.get(Some(id))?;
+        ensure!(
+            s.permissions.writing.is_none(),
+            "interrupted write · tropical recover first"
+        );
         verify(p, &s)?;
         ensure!(
             !req.read_only_commands || (s.status == "complete" && s.files.proposed.is_empty()),
@@ -167,6 +181,10 @@ pub async fn run(
                 },
             )?;
         }
+        ensure!(
+            s.status != "paused" && s.permissions.pending.is_none(),
+            "approval pending · tropical review first"
+        );
         ensure!(
             s.status != "complete" || req.message.is_some(),
             "already complete. Use --message for a new turn"
@@ -198,6 +216,14 @@ pub async fn run(
         report(s.id, &E::SessionStarted);
         s
     };
+    if req.id.is_some()
+        && state.autonomous.is_none()
+        && let Some(overnight) = req.autonomous
+    {
+        db.append(&mut state, E::AutomationStarted { overnight })?;
+    }
+    db.append(&mut state, E::Permissions(req.permission))?;
+    report(state.id, &E::Permissions(req.permission));
     if let Some(ref task) = req.message {
         ensure!(
             !task.trim().is_empty() && task.len() <= 8192,
@@ -359,13 +385,19 @@ async fn drive(
         );
         verify(p, state)?;
         let mut prompt = state.prompt(req.read_only_commands)?;
-        if let Some(a) = auto {
+        if let Some(a) = auto
+            && req.permission != Permission::Plan
+        {
             let instruction = if a.commands.contains(&Category::Propose) {
                 " For incremental work include tropical_more:true in the JSON only when further edits are needed. Otherwise finish now."
             } else {
                 " Inspection only. No changes or proposals. Reply in prose."
             };
             prompt.insert_str(prompt.find('\n').unwrap_or(0), instruction);
+        }
+        if req.permission != Permission::Plan && !req.read_only_commands {
+            let tasks = serde_json::to_string(&config.automation.tasks)?;
+            prompt.insert_str(prompt.find('\n').unwrap_or(0),&format!(" Never use native tools. To request one isolated operation, include tropical_command (literal argv array, no shell syntax) or tropical_get (HTTPS URL) in the JSON. Commands see only selected files in /work. Workspace tasks: {tasks}. Approval may be required."));
         }
         let prior = state.files.proposed.clone();
         let scratch = state.files.stage()?;
@@ -374,6 +406,8 @@ async fn drive(
             cwd: scratch.path(),
             prompt: &prompt,
             unattended: auto.is_some(),
+            allow_reported_commands: req.read_only_commands,
+            review_scratch: req.permission == Permission::Ask && auto.is_none(),
             model: req.model.as_deref().filter(|_| req.provider == Some(next)),
             timeout: Duration::from_secs(config.timeout_seconds).min(remaining()?),
             cancel: cancel.clone(),
@@ -424,6 +458,7 @@ async fn drive(
                         | Failure::Network
                 )
             );
+        let mut native_files = state.files.clone();
         let mut collect = state.files.collect(
             scratch.path(),
             config,
@@ -433,12 +468,49 @@ async fn drive(
                 ""
             },
         );
+        let mut operation = None;
+        if stream.completed && stream.failure.is_none() && !uncertain {
+            match Operation::request(&response) {
+                Ok(op) => operation = op,
+                Err(err) => collect = Err(err),
+            }
+        }
         let changed = state.files.proposed != prior;
+        if (req.permission != Permission::Ask || auto.is_some() || req.read_only_commands)
+            && (native_files.collect(scratch.path(), config, "").is_err()
+                || native_files.proposed != prior)
+        {
+            collect = Err(anyhow::anyhow!(
+                "unexpected native scratch edit · reconciliation required"
+            ));
+        }
+        if (changed || operation.is_some() || response.contains("\"tropical_files\""))
+            && (req.permission == Permission::Plan || req.read_only_commands)
+        {
+            collect = Err(anyhow::anyhow!("read-only turn · operation denied"));
+        }
+        if collect.is_err() {
+            state.files.proposed.clone_from(&prior);
+        }
+        if let (Some(op), Some(a)) = (&operation, auto) {
+            let formats = matches!(op,Operation::Command(argv) if a.tasks.iter().any(|t|t.argv==*argv && t.category==TaskKind::Format));
+            if !a.commands.contains(&Category::Verify)
+                || (formats && !a.commands.contains(&Category::Propose))
+            {
+                collect = Err(anyhow::anyhow!("operation outside automation policy"));
+            }
+        }
         if changed && auto.is_some_and(|a| !a.commands.contains(&Category::Propose)) {
             state.files.proposed.clone_from(&prior);
             collect = Err(anyhow::anyhow!("proposal outside automation policy"));
         }
-        let verified = verify(p, state);
+        let verified = verify(p, state).and_then(|_| {
+            ensure!(
+                Project::open()?.render()? == p.render()?,
+                "project policy changed, stopping"
+            );
+            Ok(())
+        });
         // There must be no crash window in which an uncertain failure looks
         // retryable or a quota checkpoint lacks its cooldown.
         let interrupted = uncertain || collect.is_err() || verified.is_err();
@@ -487,11 +559,23 @@ async fn drive(
                 events.push(E::CheckpointCreated(state.files.approval()?));
             }
         }
+        let process = !interrupted
+            && stream.failure.is_none()
+            && !failed_check
+            && !expired
+            && (operation.is_some() || changed)
+            && !auto.is_some_and(|a| changed && a.stop_on.contains(&Stop::Proposal));
+        let requested = process && operation.is_some();
+        if requested && let Some(op) = operation {
+            events.push(E::ApprovalPending(op));
+        }
         events.push(if interrupted {
             E::SessionInterrupted
         } else if stream.failure.is_some() {
             E::CheckpointCreated(state.files.approval()?)
-        } else if more || failed_check || expired {
+        } else if requested {
+            E::Paused
+        } else if more || failed_check || expired || process {
             E::Progress
         } else {
             E::TaskCompleted
@@ -513,6 +597,27 @@ async fn drive(
         }
         ensure!(!expired, "runtime exhausted or cancelled");
         ensure!(!failed_check, "required verification failed");
+        if process {
+            crate::approval::finish(
+                p,
+                db,
+                state,
+                &prior,
+                remaining()?.min(Duration::from_secs(config.timeout_seconds)),
+                cancel.clone(),
+                report,
+            )
+            .await?;
+            ensure!(!*cancel.borrow(), "cancelled");
+            remaining()?;
+            if more && requested {
+                db.append(state, E::Progress)?;
+            }
+            if !more {
+                db.append(state, E::TaskCompleted)?;
+                report(state.id, &E::TaskCompleted);
+            }
+        }
         if let Some(a) = auto {
             if changed && a.stop_on.contains(&Stop::Proposal) && (more || stream.failure.is_some())
             {

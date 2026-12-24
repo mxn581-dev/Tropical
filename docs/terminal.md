@@ -1,5 +1,7 @@
 # Tropical terminal gallery
 
+See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
+
 Run `tropical` in a project directory. Choose a subscription with ↑ or ↓ and Enter, review the project permissions, then press Y to save or Esc to cancel. Send a message to start a session. Press Ctrl-P to switch providers, Ctrl-R to reopen a conversation or / to browse commands.
 
 ![Welcome with three sessions](terminal/100x30-recent.png)

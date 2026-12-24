@@ -91,18 +91,62 @@ fn read(path: &Path) -> Result<Option<String>> {
         return Ok(None);
     }
     ensure!(path.is_file(), "regular files only");
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "regular files only");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(meta.nlink() == 1, "hard links forbidden");
+    }
     let mut data = String::new();
-    fs::File::open(path)?
-        .take(32769)
-        .read_to_string(&mut data)?;
+    file.take(32769).read_to_string(&mut data)?;
     ensure!(
         data.len() <= 32768 && valid(&data),
         "file exceeds 32 KiB or contains restricted content"
     );
     Ok(Some(data))
 }
+// Keep a descriptor for the actual directory across temp creation and rename.
+// Each component must still be a real directory when opened.
+#[cfg(target_os = "linux")]
+fn pin_parent(root: &Path, name: &str) -> Result<(fs::File, PathBuf)> {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let open = |p: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(p)
+    };
+    let mut dir = open(root)?;
+    let mut parts = name.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let next = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(part);
+        if parts.peek().is_none() {
+            return Ok((dir, next));
+        }
+        dir = open(&next)?;
+    }
+    anyhow::bail!("missing path")
+}
 fn git(root: &Path, args: &[&str], paths: &[String]) -> String {
-    Command::new("git")
+    #[cfg(unix)]
+    let binary = "/usr/bin/git";
+    #[cfg(not(unix))]
+    let binary = "git";
+    Command::new(binary)
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .current_dir(root)
         .args([
             "--no-optional-locks",
@@ -171,7 +215,7 @@ impl Files {
                 updates.insert(name.clone(), data);
             }
         }
-        // Accept only a complete, standalone structured response. Never run generated commands.
+        // File extraction never interprets proposed operations as shell text.
         let trimmed = response.trim();
         let json = trimmed
             .strip_prefix("```json")
@@ -228,13 +272,62 @@ impl Files {
         );
         let text = self.proposed.get(name).context("no proposal for path")?;
         ensure!(c.files.iter().any(|s| s == name), "no longer selected");
-        let path = checked(root, name, c)?;
+        Self::replace(
+            root,
+            c,
+            &crate::Revision {
+                path: name.into(),
+                before: self.base[name].clone(),
+                after: Some(text.clone()),
+                undo: false,
+            },
+        )
+    }
+    pub fn selected(root: &Path, c: &Config, name: &str) -> Result<Option<String>> {
+        ensure!(c.files.iter().any(|s| s == name), "no longer selected");
+        read(&checked(root, name, c)?)
+    }
+    // Compare raw working bytes to both Git objects without filters, difftools or hooks.
+    pub fn pristine(&self, root: &Path, name: &str) -> bool {
+        let paths = &[name.to_owned()];
+        let index = git(root, &["ls-files", "--stage", "--"], paths);
+        let head = git(root, &["ls-tree", "HEAD", "--"], paths);
+        if self.base[name].is_none() {
+            return index.is_empty()
+                && (head.is_empty()
+                    || (head == "unavailable"
+                        && git(root, &["rev-parse", "--verify", "HEAD"], &[]) == "unavailable"));
+        }
+        let hash = git(root, &["hash-object", "--no-filters", "--"], paths);
+        let hash = hash.trim();
+        ["100644", "100755"].iter().any(|mode| {
+            index == format!("{mode} {hash} 0\t{name}\n")
+                && head == format!("{mode} blob {hash}\t{name}\n")
+        })
+    }
+    pub fn replace(root: &Path, c: &Config, rev: &crate::Revision) -> Result<()> {
+        let name = &rev.path;
+        ensure!(c.files.contains(name), "no longer selected");
+        let original = checked(root, name, c)?;
+        #[cfg(target_os = "linux")]
+        let (_parent, path) = pin_parent(root, name)?;
+        #[cfg(not(target_os = "linux"))]
+        let path = original.clone();
+        let Some(text) = &rev.after else {
+            ensure!(
+                rev.undo && rev.before.is_some() && read(&path)? == rev.before,
+                "changed, refusing removal"
+            );
+            fs::remove_file(path)?;
+            return Ok(());
+        };
+        ensure!(valid(text) && text.len() <= 32768, "invalid edit");
         let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
         temp.write_all(text.as_bytes())?;
         temp.as_file().sync_all()?;
         let current = read(&path)?;
         ensure!(
-            current == self.base[name],
+            current == rev.before && checked(root, name, c)? == original,
             "base changed, refusing overwrite"
         );
         if current.is_some() {

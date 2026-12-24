@@ -26,6 +26,19 @@ impl Failure {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     SessionStarted,
+    Permissions(crate::Permission),
+    WritePrepared(crate::Revision),
+    WriteAborted,
+    Reverted(String),
+    ApprovalPending(crate::Operation),
+    OperationStarted,
+    OperationFinished(String),
+    Decision {
+        digest: String,
+        scope: String,
+    },
+    Paused,
+    Resolved,
     AutomationStarted {
         overnight: bool,
     },

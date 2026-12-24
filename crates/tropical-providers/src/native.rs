@@ -7,11 +7,23 @@ pub fn supports_unattended(p: Provider) -> bool {
 }
 pub struct Native(pub Provider);
 impl Adapter for Native {
+    // Compatibility with historical Codex follow-up reports. These do
+    // not change launch flags or send a response to a native prompt.
+    fn command_report(&self, v: &Value) -> bool {
+        self.0 == Provider::Codex && v["item"]["type"] == "command_execution"
+    }
+    fn scratch_event(&self, v: &Value) -> bool {
+        self.0 == Provider::Codex && v["item"]["type"] == "file_change"
+    }
     fn args(&self) -> Vec<&'static str> {
         match self.0 {
             Provider::Codex => vec![
                 "exec",
                 "--json",
+                "--disable",
+                "shell_tool",
+                "-c",
+                r#"approval_policy="never""#,
                 "--sandbox",
                 "read-only",
                 "--ephemeral",
@@ -26,6 +38,9 @@ impl Adapter for Native {
             Provider::Claude => vec![
                 "-p",
                 "--restricted",
+                "--safe-mode",
+                "--permission-prompts",
+                "none",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -46,6 +61,9 @@ impl Adapter for Native {
                 "--mode",
                 "plan",
                 "--sandbox",
+                "--no-server",
+                "--settings",
+                r#"{"toolPermission":"strict","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#,
                 "--disable-slash-commands",
             ],
             Provider::Qwen => vec![
@@ -67,11 +85,7 @@ impl Adapter for Native {
             supports_unattended(self.0),
             "no unattended tool restriction"
         );
-        let mut args = self.args();
-        if self.0 == Provider::Codex {
-            args.splice(1..1, ["--disable", "shell_tool"]);
-        }
-        Ok(args)
+        Ok(self.args())
     }
     fn input(&self, prompt: &str) -> String {
         if self.0 == Provider::Antigravity {
@@ -85,6 +99,18 @@ impl Adapter for Native {
         if s.completed {
             s.failure = Some(F::Malformed);
             return out;
+        }
+        if v["type"] == "system"
+            && v["subtype"] == "init"
+            && matches!(
+                string(&v["permissionMode"]),
+                "bypassPermissions" | "acceptEdits" | "auto" | "yolo" | "auto-edit"
+            )
+        {
+            s.failure = Some(F::Denied);
+            return vec![E::PermissionRequested(
+                "unsafe native permission mode".into(),
+            )];
         }
         if matches!(string(&v["type"]), "permission_request" | "control_request") {
             s.failure = Some(F::Denied);
@@ -108,7 +134,11 @@ impl Adapter for Native {
         }
         if self.0 == Provider::Antigravity {
             match string(&v["event"]) {
-                "init" if v["init"]["permission_mode"] == "always-proceed" => {
+                "init"
+                    if v["init"]["permission_mode"]
+                        .as_str()
+                        .is_some_and(|m| !matches!(m, "strict" | "request-review")) =>
+                {
                     s.failure = Some(F::Denied);
                     out.push(E::PermissionRequested(
                         "unsafe native permission mode".into(),
@@ -483,5 +513,32 @@ fn unattended_permission_modes_are_refused() {
             [E::PermissionRequested(_)]
         ));
         assert_eq!(stream.failure, Some(F::Denied));
+    }
+}
+
+#[test]
+fn provider_envelopes_do_not_grant_permissions() {
+    for provider in tropical_core::ALL {
+        let adapter = Native(provider);
+        for data in [
+            serde_json::json!({"type":"control_request"}),
+            serde_json::json!({"type":"permission_request"}),
+        ] {
+            let mut stream = Stream::default();
+            assert!(matches!(
+                adapter.translate(&data, &mut stream).as_slice(),
+                [E::PermissionRequested(_)]
+            ));
+            assert_eq!(stream.failure, Some(F::Denied));
+        }
+        let args = adapter.args();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("bypass") || a.contains("skip-permissions") || *a == "yolo")
+        );
+        if supports_unattended(provider) {
+            assert_eq!(args, adapter.unattended_args().unwrap());
+        }
     }
 }
