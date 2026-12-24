@@ -306,6 +306,48 @@ class Handoff(unittest.TestCase):
         else:
             self.fail("descendant survived cancellation")
 
+    def test_long_session(self):
+        import statistics
+        self.env.update(FAKE_codex="sequence",FAKE_claude="sequence")
+        self.config.write_text(self.config.read_text().replace("constraints = []",'constraints = ["integers only"]'))
+        self.answer.write_text("answer = 0\n")
+        self.call("run","--provider","claude","step 1")
+        sid=json.loads(self.call("export"))["state"]["id"]
+        for key,target in (("constraint","instructions"),("architecture","architecture"),
+                           ("completed","completed"),("outstanding","outstanding"),("decision","decisions"),
+                           ("failure","failed_approaches"),("reference","references"),
+                           ("test","verification"),("implementation","implementation")):
+            self.call("note",sid,key,"anchor "+target)
+        latency,sizes=[],[]
+        for n in range(2,52):
+            provider="codex" if n%2==0 else "claude"
+            args=["resume",sid,"--provider",provider,"--message",f"step {n}"]
+            if n%10==0:
+                self.env.update(FAKE_codex="interrupt_sequence")
+                self.call(*args,ok=False)
+                self.env.update(FAKE_codex="sequence")
+                self.call("resume",sid,ok=False)
+                args=["resume",sid,"--provider",provider,"--reviewed"]
+            start=time.perf_counter()
+            self.call(*args)
+            latency.append((time.perf_counter()-start)*1000)
+            if n%11==0:
+                self.call("compact",sid)
+            package=self.call("handoff",sid).strip()
+            sizes.append(len(package.encode()))
+            payload=json.loads(package.split("\n",1)[1])
+            self.assertEqual(payload["selected_files_at_checkpoint"]["answer.py"],f"answer = {n}\n")
+        doc=json.loads(self.call("export",sid))
+        events=[r["event"] for r in doc["history"]]
+        self.assertEqual(sum("UserMessage" in e for e in events),51)
+        self.assertEqual(sum("AssistantMessage" in e for e in events),51)
+        self.assertEqual(events.count({"FileModified":"answer.py"}),51)
+        self.assertEqual(events.count("SessionInterrupted"),5)
+        self.assertTrue(doc["state"]["context"]["archive"])
+        self.assertEqual(self.answer.read_text(),"answer = 0\n")
+        self.assertLess(max(sizes),12000)
+        print(f"50 transfers, 5 interruptions, {len(events)} events, handoff median/max {statistics.median(sizes)}/{max(sizes)} B, resume median/p95 {statistics.median(latency):.1f}/{sorted(latency)[47]:.1f} ms")
+
     def test_terminal_switch(self):
         import pty, select, struct, fcntl, termios
         self.env.update(FAKE_codex="ok",FAKE_claude="preview",TERM="xterm-256color")

@@ -43,6 +43,33 @@ if name=="qwen":
     assert "qwen-subscription" in sys.argv
 if name=="claude":
     assert "--restricted" in sys.argv and "--include-partial-messages" in sys.argv
+if mode in ("sequence","interrupt_sequence"):
+    state=json.loads(prompt.split("\n",1)[1])
+    n=int(state["current"].split()[-1])
+    value=int(Path("answer.py").read_text().split()[-1])
+    assert state["objective"]=="step 1" and state["constraints"]==["integers only"]
+    assert state["selected_files_at_checkpoint"]["answer.py"]==f"answer = {value}\n"
+    assert state["observations"]["pending_tools"]==[]
+    assert n==value+1
+    if n>1:
+        assert state["observations"]["checkpoint"]
+        memory=state["memory"]
+        for category in ("instructions","architecture","completed","outstanding","decisions",
+                         "failed_approaches","references","verification"):
+            assert memory[category]==["anchor "+category]
+        assert memory["implementation"]["notes"]==["anchor implementation"]
+    if mode=="interrupt_sequence":
+        send(type="item.started",item=dict(id="in-flight",type="file_change"))
+        send(type="turn.failed",error=dict(code="network_error"))
+        sys.exit(1)
+    text=json.dumps({"tropical_files":{"answer.py":f"answer = {n}\n"},"progress":f"step {n} finished"})
+    if name=="codex":
+        send(type="item.completed",item=dict(type="agent_message",text=text))
+        send(type="turn.completed")
+    else:
+        send(type="assistant",message=dict(content=[dict(type="text",text=text)]))
+        send(type="result",subtype="success",result=text,is_error=False)
+    sys.exit()
 if mode=="quota_future":
     send(type="turn.failed",error=dict(code="weekly_limit_reached",resets_at=4102444800))
     sys.exit(1)

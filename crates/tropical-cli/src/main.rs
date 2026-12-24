@@ -69,6 +69,12 @@ enum Action {
     },
     /// Write local session state and event history as JSON to stdout
     Export { id: Option<Uuid> },
+    /// Inspect objectives, compaction and handoff size
+    Context { id: Option<Uuid> },
+    /// Fold older conversation into bounded excerpts
+    Compact { id: Option<Uuid> },
+    /// Inspect structured session notes
+    Memory { id: Option<Uuid> },
     /// Preview the continuation prompt and selected files
     Handoff { id: Option<Uuid> },
     /// Review staged proposals and their approval digest
@@ -83,7 +89,7 @@ enum Action {
     /// Add a structured user observation to a session
     Note {
         id: Uuid,
-        #[arg(value_parser=["completed","outstanding","decision","test","failure","rejected","hypothesis","next","constraint"])]
+        #[arg(value_parser=["completed","outstanding","decision","test","failure","rejected","hypothesis","next","constraint","architecture","implementation","reference"])]
         category: String,
         text: String,
     },
@@ -246,6 +252,18 @@ async fn main() -> Result<()> {
                     &serde_json::json!({"state":s,"history":db.history(s.id)?})
                 )?
             )
+        }
+        Some(Action::Context { id }) => println!("{}", open(&p)?.get(id)?.context_summary()?),
+        Some(Action::Memory { id }) => println!(
+            "{}",
+            serde_json::to_string_pretty(&open(&p)?.get(id)?.memory())?
+        ),
+        Some(Action::Compact { id }) => {
+            let mut db = open(&p)?;
+            let _guard = writer(&p)?;
+            let mut state = db.get(id)?;
+            db.append(&mut state, Event::ContextCompacted)?;
+            println!("{}", state.context_summary()?);
         }
         Some(Action::Handoff { id }) => println!("{}", open(&p)?.get(id)?.handoff()?),
         Some(Action::Diff { id }) => {

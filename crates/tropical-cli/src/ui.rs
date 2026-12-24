@@ -82,7 +82,8 @@ fn display(u: &mut Screen, event: Event) {
 const HELP: &str = "# Commands
 /provider [name]   /route [policy]   /models antigravity
 /status   /usage [name]   /sessions   /switch [id]   /resume [id]   /new
-/checkpoint   /handoff   /context   /compact   /diff
+/checkpoint   /handoff   /context   /compact   /diff   /history
+/memory [category text]
 /clear   /settings   /exit
 Review changes with tropical diff and approve one path at a time using tropical apply.
 Up/down history · Ctrl-J newline · Ctrl-T tools · Esc cancel
@@ -195,7 +196,8 @@ async fn command(
             }
             u.say("@ Session loaded · /context to inspect")
         }
-        "/status" | "/checkpoint" | "/diff" | "/handoff" | "/context" | "/compact" => {
+        "/status" | "/checkpoint" | "/diff" | "/handoff" | "/context" | "/compact" | "/memory"
+        | "/history" => {
             ensure!(id.is_some(), "No active session · /switch to load one");
             let mut s = db.get(*id)?;
             match cmd {
@@ -211,22 +213,53 @@ async fn command(
                     if s.files.proposed.is_empty() {
                         u.say("No proposed changes")
                     } else {
-                        let approval=s.files.approval()?;
-                        let diff=s.files.diff();
-                        u.say(format!("{diff}\nReview with tropical diff {}\nApproval {approval}",s.id))
+                        let approval = s.files.approval()?;
+                        let diff = s.files.diff();
+                        u.say(format!(
+                            "{diff}\nReview with tropical diff {}\nApproval {approval}",
+                            s.id
+                        ))
                     }
                 }
                 "/handoff" => u.say(s.handoff()?),
-                "/context" => u.say(format!(
-                    "# Objective\n{}\n# Current\n{}\nFiles {:?}\nPending edits {:?}\nNotes {:?}\n{} bytes in handoff",
-                    s.objective,s.current,s.files.base.keys(),s.files.proposed.keys(),s.notes,s.handoff()?.len()
-                )),
+                "/context" => u.say(s.context_summary()?),
+                "/history" => {
+                    for record in db.tail(s.id)? {
+                        let text = match record.event {
+                            Event::NativeSession(_) | Event::ProposedDiff(_) => continue,
+                            event => limit(&format!("{event:?}"), 240),
+                        };
+                        u.say(format!("{} · {text}", record.at));
+                    }
+                    u.say("@ Last 80 events · tropical export for full history")
+                }
+                "/memory" => {
+                    if !arg.is_empty() {
+                        let (key, text) = arg
+                            .split_once(' ')
+                            .ok_or_else(|| anyhow::anyhow!("Use /memory category text"))?;
+                        ensure!(
+                            note_category(key) && !text.trim().is_empty(),
+                            "Invalid note category or text"
+                        );
+                        let _lock = writer(p)?;
+                        s = db.get(*id)?;
+                        db.append(
+                            &mut s,
+                            Event::Note {
+                                category: key.into(),
+                                text: text.into(),
+                            },
+                        )?;
+                    }
+                    u.say(serde_json::to_string_pretty(&s.memory())?)
+                }
                 _ => {
                     let _lock = writer(p)?;
                     s = db.get(*id)?;
-                    s.recent = s.recent.split_off(s.recent.len().saturating_sub(4));
-                    db.append(&mut s, Event::CheckpointCreated("compact".into()))?;
-                    u.say("@ Recent context trimmed to four messages · history retained")
+                    db.append(&mut s, Event::ContextCompacted)?;
+                    u.say("@ Context compacted · history retained");
+                    u.say(s.context_summary()?);
                 }
             }
         }

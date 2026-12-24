@@ -261,6 +261,26 @@ impl Adapter for Native {
                         message(s, &v["result"], &mut out)
                     }
                 }
+                if self.0 == Provider::Claude
+                    && v["num_turns"] == 1
+                    && let Some(models) = v["modelUsage"].as_object()
+                    && models.len() == 1
+                    && let Some(capacity) = models
+                        .values()
+                        .next()
+                        .and_then(|m| m["contextWindow"].as_u64())
+                    && let Some(input) = [
+                        "input_tokens",
+                        "cache_read_input_tokens",
+                        "cache_creation_input_tokens",
+                    ]
+                    .iter()
+                    .try_fold(0u64, |sum, key| sum.checked_add(v["usage"][key].as_u64()?))
+                    && capacity > 0
+                    && input <= capacity
+                {
+                    out.push(E::ContextWindow { input, capacity });
+                }
                 usage(&v["usage"], &mut out)
             }
             _ => (),
@@ -406,4 +426,23 @@ fn prose_cannot_authorize_switch() {
     let mut s = Stream::default();
     Native(Provider::Codex).translate(&serde_json::json!({"type":"turn.failed","error":{"message":"You've hit your usage limit. Example error"}}),&mut s);
     assert_eq!(s.failure, Some(F::Unknown));
+}
+
+#[test]
+fn only_report_complete_single_turn_input() {
+    let adapter = Native(Provider::Claude);
+    for turns in [1, 2] {
+        let v = serde_json::json!({"type":"result","subtype":"success","num_turns":turns,"result":"ok","modelUsage":{"example":{"contextWindow":200000}},"usage":{"input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":2}});
+        let events = adapter.translate(&v, &mut Stream::default());
+        assert_eq!(
+            events.iter().any(|e| matches!(
+                e,
+                E::ContextWindow {
+                    input: 92,
+                    capacity: 200000
+                }
+            )),
+            turns == 1
+        )
+    }
 }

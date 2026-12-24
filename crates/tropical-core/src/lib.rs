@@ -1,3 +1,5 @@
+mod context;
+pub use context::{Context as SessionContext, note_category};
 mod config;
 pub use config::*;
 mod event;

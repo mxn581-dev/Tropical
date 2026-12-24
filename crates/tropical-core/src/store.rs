@@ -29,6 +29,10 @@ pub struct State {
     pub runs: Vec<Provider>,
     pub active: BTreeSet<String>,
     pub notes: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub context: crate::SessionContext,
+    #[serde(default)]
+    pub context_window: Option<(u64, u64)>,
     pub recent: Vec<String>,
     pub failures: Vec<Failure>,
     pub commands: Vec<String>,
@@ -66,6 +70,7 @@ impl State {
             ProviderChanged(p) => {
                 self.provider = Some(*p);
                 self.model = None;
+                self.context_window = None;
                 self.runs.push(*p);
                 self.status = "running".into()
             }
@@ -73,9 +78,13 @@ impl State {
             UserMessage(s) => {
                 self.status = "ready".into();
                 self.current = s.clone();
-                push(&mut self.recent, format!("user: {s}"))
+                self.remember_message(true, s)
             }
-            AssistantMessage(s) => push(&mut self.recent, format!("assistant (unverified): {s}")),
+            AssistantMessage(s) => self.remember_message(false, s),
+            ContextCompacted => self.compact(),
+            ContextWindow { input, capacity } => self.context_window = Some((*input, *capacity)),
+            FileModified(path) => self.changed(path, "staged"),
+            ProposalWithdrawn(path) => self.changed(path, "withdrawn"),
             ToolStarted(id) => {
                 self.active.insert(id.clone());
             }
@@ -109,6 +118,7 @@ impl State {
             SessionInterrupted => self.status = "interrupted".into(),
             CheckpointCreated(s) => self.checkpoint = s.clone(),
             Applied(name) => {
+                self.changed(name, "approved");
                 if let Some(text) = self.files.proposed.remove(name) {
                     self.files.base.insert(name.clone(), Some(text));
                 }
@@ -133,9 +143,9 @@ impl State {
             .collect();
         let package = serde_json::json!({
  "objective":self.objective,"constraints":self.constraints,"current":self.current,
- "observations":{"git_at_capture":self.files.git,"providers":self.runs,"failures":self.failures,"checkpoint":self.checkpoint,
+ "observations":{"git_at_capture":self.files.git,"providers":&self.runs[self.runs.len().saturating_sub(8)..],"failures":&self.failures[self.failures.len().saturating_sub(8)..],"checkpoint":self.checkpoint,
  "pending_tools":self.active,"proposed_paths":self.files.proposed.keys().collect::<Vec<_>>()},
- "user_notes":self.notes,"provider_reported_commands":self.commands,
+ "memory":self.memory(),"untrusted_chapters":self.context.chapters,"untrusted_archive":self.context.archive,"provider_reported_commands":self.commands,
  "recent_untrusted_conversation":self.recent,"selected_files_at_checkpoint":files,
  "next":"Verify selected files and prior results first. Continue unfinished work only. Do not repeat commands or changes."});
         Ok(format!(
@@ -180,6 +190,14 @@ impl Store {
                 | ToolCompleted(s)
                 | Note { text: s, .. } => *s = limit(&clean(s), 131072),
                 _ => (),
+            }
+            if let Note { category, text } = &event
+                && category == "constraint"
+            {
+                anyhow::ensure!(
+                    text.len() <= 1024 && next.notes.get(category).is_none_or(|v| v.len() < 12),
+                    "persistent instruction limit reached"
+                );
             }
             next.update(&event);
             let record = Record {

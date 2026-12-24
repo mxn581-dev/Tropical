@@ -26,6 +26,11 @@ impl Failure {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     SessionStarted,
+    ContextCompacted,
+    ContextWindow {
+        input: u64,
+        capacity: u64,
+    },
     UserMessage(String),
     AssistantMessage(String),
     /// Transient text for the interactive preview. Only complete replies are journaled.
