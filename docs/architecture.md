@@ -1,6 +1,15 @@
 # Architecture decisions
 
-See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
+![Your terminal connects to Tropical, routing and native providers. A local journal stores session memory.](assets/branding/architecture.svg)
+
+## From request to checkpoint
+
+1. The CLI opens the project policy and SQLite journal for the launch directory. The session holds the objective, notes, selected file snapshots and recent conversation.
+2. The router ranks providers. The driver checks authorization, native account evidence, cooldowns and sharing consent before starting a fresh process in a staging directory.
+3. The adapter translates provider output into events. The journal commits each state change with its events. A confirmed quota failure can lead to a checkpoint and a new attempt with a different provider.
+4. Workspace permissions determine whether proposed operations can proceed. A file replacement and a database commit are separate operations. Tropical records the intended bytes before writing so recovery can check the actual result.
+
+See [permissions, recovery and isolation](permissions.md) for current behavior and the [runtime map](#runtime-map) for crate boundaries. The versioned notes below describe earlier builds.
 
 ## Changes in 0.3.0
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added [workspace permission profiles](docs/permissions.md), operation review, isolated automation and recovery for applied edits.
 - First-run setup checks provider availability and requests project consent inside the terminal. The welcome screen, conversation view and provider picker use Coco’s Lagoon design.
 - New project artwork, a simulated handoff demo and a shorter [Quick Start](README.md#quick-start). The [operator guide](docs/guide.md) keeps the command examples together.
 
