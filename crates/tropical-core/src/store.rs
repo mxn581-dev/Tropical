@@ -130,6 +130,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, changed INTEGER, state TEXT);
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY, session TEXT REFERENCES sessions(id) ON DELETE CASCADE, record TEXT);
  CREATE INDEX IF NOT EXISTS history_session ON history(session,seq);
+ CREATE TABLE IF NOT EXISTS reports(provider TEXT PRIMARY KEY, observed INTEGER, windows TEXT);
  CREATE TABLE IF NOT EXISTS cooldown(provider TEXT PRIMARY KEY, until INTEGER);")?;
         Ok(Self(db))
     }
@@ -267,4 +268,51 @@ fn retention_and_cooldown() {
     db.0.execute("UPDATE sessions SET changed=0", []).unwrap();
     db.prune(1).unwrap();
     assert!(db.history(s.id).unwrap().is_empty());
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Window {
+    pub used: u64,
+    pub minutes: Option<u64>,
+    pub reset: Option<u64>,
+}
+impl Store {
+    pub fn report(&self, provider: Provider, windows: &[Window]) -> Result<()> {
+        self.0.execute(
+            "INSERT OR REPLACE INTO reports VALUES (?,?,?)",
+            params![provider.to_string(), now(), serde_json::to_string(windows)?],
+        )?;
+        Ok(())
+    }
+    pub fn headroom(&self, provider: Provider) -> Result<Option<u8>> {
+        use rusqlite::OptionalExtension;
+        let row: Option<String> = self
+            .0
+            .query_row(
+                "SELECT windows FROM reports WHERE provider=? AND observed BETWEEN ? AND ?",
+                params![provider.to_string(), now().saturating_sub(300), now()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(row) = row else { return Ok(None) };
+        let windows: Vec<Window> = serde_json::from_str(&row)?;
+        if windows.iter().any(|w| w.reset.is_some_and(|r| r <= now())) {
+            return Ok(None);
+        }
+        Ok(windows
+            .iter()
+            .map(|w| 100u64.saturating_sub(w.used) as u8)
+            .min())
+    }
+}
+impl Store {
+    pub fn balance(&self, p: Provider) -> Result<String> {
+        Ok(if self.cooldown(p)?.is_some() {
+            "exhaustion recorded".into()
+        } else if let Some(value) = self.headroom(p)? {
+            format!("{value}% remaining in last window report")
+        } else {
+            "balance unknown".into()
+        })
+    }
 }

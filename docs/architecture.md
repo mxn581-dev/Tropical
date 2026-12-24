@@ -19,3 +19,20 @@ M7. Scheduler ranks candidates separately from authorization. Manual pins, prior
 M8. Ratatui redraws only when state changes. One asynchronous execution feeds UI events. Idle input uses blocking terminal polling, with faster polls during a turn. Coco has compact and expanded forms. Rendering supports headings, bold text, fenced keywords and colored diff lines. Native permission elevation is refused. The CLI handles file approval.
 
 M9. At a completed tool boundary, re-read selected scratch paths before committing the tool result. A cold restart sees running or interrupted status and requires explicit reconciliation. Linux sets a parent-death signal, Windows attaches the child to a kill-on-close job. Detached descendants and an abrupt kill before the first boundary remain risks. Git observations are HEAD and selected index entries. Compare captured working bytes separately before switching and applying.
+
+M10. Verification uses a temporary installation and isolated terminal, process and SQLite benchmarks. An optional Codex app-server request reads rate windows and stores only numeric observations. No daemon, login or paid fallback runs in the background.
+
+## Runtime map
+
+|Crate|Responsibility|
+|---|---|
+|tropical-core|Project policy, scheduler trait, redaction, selected files, typed records, journal, materialized session and handoff|
+|tropical-providers|Executable discovery, version probes, adapter trait, process limits, native event translation and optional quota reports|
+|tropical-cli|Clap commands, writer lock, authorization checks, execution lifecycle and terminal controller|
+|tropical-tui|Crossterm input, Ratatui rendering, display state, minimal Markdown and Coco|
+
+A UUID identifies each session, task, provider attempt and event. A new user turn has its own task ID. The history sequence orders events even when wall-clock seconds coincide. The current session row holds the latest projection, including proposed and original content. History remains append-only during normal use, with deletion at session retention boundaries. There is no general migration or historical projection rebuild facility yet.
+
+A scheduler returns an order. The driver still enforces enablement, subscription confirmation, handoff consent, cooldown, installation, switch count and an attempted-provider set. Policy is rechecked on each launch. Provider output is capped at 512 KiB per line and 8 MiB per run. A command exit without a terminal event never establishes success.
+
+When a turn fails, the child is stopped and selected scratch bytes are reconciled. Outstanding tools, malformed streams and uncertain outcomes force review. On confirmed exhaustion, the driver records the failure, cooldown and checkpoint before preparing a fresh handoff. It verifies the policy and selected working bytes and populates a fresh scratch directory from the projection. Only the receiving model can decide whether it understands a task. Tropical supplies the evidence and requests verification. It cannot prove semantic continuity or impose exactly-once execution on a remote agent.

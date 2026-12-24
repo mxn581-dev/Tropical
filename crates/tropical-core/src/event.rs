@@ -45,6 +45,7 @@ pub enum Event {
     SessionInterrupted,
     Note { category: String, text: String },
     Applied(String),
+    ProposedDiff(String),
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Record {

@@ -22,6 +22,7 @@ pub struct Screen {
     pub providers: String,
     pub active: String,
     pub usage: String,
+    pub balance: String,
     pub recent: Vec<String>,
     pub lines: Vec<(bool, String)>,
     pub mood: Mood,

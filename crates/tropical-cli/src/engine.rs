@@ -59,6 +59,8 @@ fn choose(
     for p in ALL {
         if db.cooldown(p)?.is_some() {
             headroom.insert(p, 0);
+        } else if let Some(percent) = db.headroom(p)? {
+            headroom.insert(p, percent);
         }
     }
     let mut order = c.router.order(&s.current, db.previous()?, &headroom);
@@ -68,7 +70,7 @@ fn choose(
     db.append(
         s,
         E::Route(format!(
-            "order {order:?}, policy {:?}, explicit {explicit:?}, exhausted {headroom:?}",
+            "order {order:?}, policy {:?}, explicit {explicit:?}, reported headroom and cooldowns {headroom:?}",
             c.router.mode
         )),
     )?;
@@ -87,7 +89,9 @@ fn choose(
                         .is_some_and(|a| a.enabled && a.share_handoff))
         }) {
             "cross-provider sharing disabled"
-        } else if !retry && db.cooldown(candidate)?.is_some() {
+        } else if (!retry && db.cooldown(candidate)?.is_some())
+            || db.headroom(candidate)? == Some(0)
+        {
             "cooldown"
         } else if locate(candidate).is_none() {
             db.append(s, E::ProviderUnavailable(candidate))?;
@@ -95,10 +99,7 @@ fn choose(
         } else {
             db.append(
                 s,
-                E::Route(format!(
-                    "selected {candidate} via {:?}, quota unknown",
-                    c.router.mode
-                )),
+                E::Route(format!("selected {candidate} via {:?}", c.router.mode)),
             )?;
             return Ok(Some(candidate));
         };
@@ -266,6 +267,10 @@ pub async fn run(
             let event = E::FileModified(path);
             db.append(&mut state, event.clone())?;
             report(&event)
+        }
+        if !state.files.proposed.is_empty() {
+            let diff = state.files.diff();
+            db.append(&mut state, E::ProposedDiff(diff))?;
         }
         if let Some(kind) = stream.failure {
             if kind.exhausted() {

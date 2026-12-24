@@ -134,6 +134,28 @@ class Handoff(unittest.TestCase):
         self.env.update(FAKE_codex="proposal")
         self.assertEqual(self.start()["state"]["files"]["proposed"]["answer.py"],"answer = 42\n")
 
+    def test_quota_query(self):
+        self.assertIn("75%",self.call("usage","--codex"))
+        self.assertIn("75%",self.call("usage"))
+        self.env.update(FAKE_codex="ok")
+        self.call("route","quota_aware")
+        self.call("run","sample")
+        self.assertIn("codex",self.call("status").lower())
+
+    def test_switch_cap(self):
+        self.config.write_text(self.config.read_text().replace("max_switches = 3","max_switches = 0"))
+        self.assertEqual(self.start(False)["state"]["runs"],["codex"])
+
+    def test_manual(self):
+        self.call("route","codex")
+        self.assertEqual(self.start(False)["state"]["runs"],["codex"])
+
+    def test_policy_revocation(self):
+        self.env.update(FAKE_codex="ok")
+        self.start()
+        self.config.write_text(self.config.read_text().replace('files = ["answer.py"]','files = []'))
+        self.call("resume","--message","do something else",ok=False)
+
     def test_missing(self):
         (self.bin/"codex").unlink()
         self.assertEqual(self.start(False)["state"]["runs"],[])

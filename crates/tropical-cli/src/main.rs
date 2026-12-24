@@ -18,49 +18,62 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Create a project policy with all providers disabled
     Init,
+    /// Probe installed CLI versions without submitting a task
     Doctor,
+    /// Show provider locations and installed versions
     Providers,
+    /// Print the local policy path and current settings
     Config,
+    /// Print Tropical version
     Version,
+    /// Show the latest session and number of proposed changes
     Status,
+    /// Show reported token counts and quota cooldowns
     Usage {
+        /// Also ask agy for a native account quota report
         #[arg(long)]
         antigravity: bool,
+        /// Query Codex rate windows via the native app server
+        #[arg(long)]
+        codex: bool,
     },
-    Route {
-        value: String,
-    },
+    /// Persist a provider name or routing mode
+    Route { value: String },
+    /// List up to 50 recent sessions
     Sessions,
+    /// Submit a task to an authorized CLI
     Run {
         #[arg(long)]
         provider: Option<Provider>,
         task: String,
     },
+    /// Continue a saved session, optionally with a new message
     Resume {
         id: Option<Uuid>,
         #[arg(long)]
         provider: Option<Provider>,
+        /// Confirm you reconciled an interrupted operation and its effects
         #[arg(long)]
         reviewed: bool,
         #[arg(long)]
         message: Option<String>,
     },
-    Export {
-        id: Option<Uuid>,
-    },
-    Handoff {
-        id: Option<Uuid>,
-    },
-    Diff {
-        id: Option<Uuid>,
-    },
+    /// Write local session state and event history as JSON to stdout
+    Export { id: Option<Uuid> },
+    /// Preview the continuation prompt and selected files
+    Handoff { id: Option<Uuid> },
+    /// Review staged proposals and their approval digest
+    Diff { id: Option<Uuid> },
+    /// Approve one path using the digest from diff
     Apply {
         id: Uuid,
         path: String,
         #[arg(long)]
         approve: String,
     },
+    /// Add a structured user observation to a session
     Note {
         id: Uuid,
         #[arg(value_parser=["completed","outstanding","decision","test","failure","rejected","hypothesis","next","constraint"])]
@@ -156,14 +169,22 @@ async fn main() -> Result<()> {
                 p.config.router.mode, p.config.router.priority
             )
         }
-        Some(Action::Usage { antigravity }) => {
+        Some(Action::Usage { antigravity, codex }) => {
+            if codex {
+                let windows = tropical_providers::codex_usage().await?;
+                let db = open(&p)?;
+                let _lock = writer(&p)?;
+                db.report(Provider::Codex, &windows)?;
+                println!("Codex windows {windows:?}");
+            }
             if antigravity {
                 println!("{}", tropical_providers::antigravity_report("usage").await?);
             }
             let db = open(&p)?;
             for provider in ALL {
                 println!(
-                    "{provider}: remaining unknown, cooldown {:?}",
+                    "{provider}: {}, cooldown {:?}",
+                    db.balance(provider)?,
                     db.cooldown(provider)?
                 )
             }

@@ -1,0 +1,43 @@
+files = []
+exclude = [
+    "private",
+    "data/",
+]
+constraints = []
+timeout_seconds = 300
+retention_days = 30
+
+[router]
+mode = "manual"
+priority = [
+    "claude",
+    "codex",
+    "antigravity",
+    "qwen",
+]
+automatic_failover = false
+allow_paid_api = false
+max_switches = 3
+
+[router.tasks]
+
+[providers.claude]
+enabled = false
+subscription_confirmed = false
+share_handoff = false
+
+[providers.codex]
+enabled = false
+subscription_confirmed = false
+share_handoff = false
+
+[providers.antigravity]
+enabled = false
+subscription_confirmed = false
+share_handoff = false
+
+[providers.qwen]
+enabled = false
+subscription_confirmed = false
+share_handoff = false
+

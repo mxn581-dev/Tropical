@@ -172,7 +172,19 @@ impl Files {
             }
         }
         // Accept only a complete, standalone structured response. Never run generated commands.
-        if let Ok(obj) = serde_json::from_str::<serde_json::Value>(response.trim())
+        let trimmed = response.trim();
+        let json = trimmed
+            .strip_prefix("```json")
+            .and_then(|s| s.strip_suffix("```"))
+            .unwrap_or(trimmed);
+        let parsed = serde_json::from_str::<serde_json::Value>(json);
+        ensure!(
+            !json.trim_start().starts_with('{')
+                || !json.contains("\"tropical_files\"")
+                || parsed.is_ok(),
+            "malformed proposal"
+        );
+        if let Ok(obj) = parsed
             && let Some(files) = obj.get("tropical_files")
         {
             let changes: BTreeMap<String, String> = serde_json::from_value(files.clone())?;

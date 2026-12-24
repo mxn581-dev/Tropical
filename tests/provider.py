@@ -9,6 +9,13 @@ def send(**event):
 if "--version" in sys.argv:
     print("fixture 1.0")
     sys.exit()
+if "app-server" in sys.argv:
+    assert json.loads(input())["method"]=="initialize"
+    send(id=1,result={})
+    assert json.loads(input())["method"]=="initialized"
+    assert json.loads(input())["method"]=="account/rateLimits/read"
+    send(id=2,result={"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300}}})
+    sys.exit()
 prompt = sys.stdin.read()
 name = Path(sys.argv[0]).stem
 mode = os.getenv("FAKE_" + name, "ok")

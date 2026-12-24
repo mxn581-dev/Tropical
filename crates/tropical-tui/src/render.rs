@@ -175,7 +175,7 @@ pub fn draw(f: &mut Frame, u: &Screen) {
             Line::default(),
             Line::from(span("PROVIDERS", MINT).bold()),
             Line::from(span(&u.providers, PAPER)),
-            Line::from(span("Subscription balance unknown", MUTED)),
+            Line::from(span(format!("Codex · {}", u.balance), MUTED)),
             Line::default(),
             Line::from(span("RECENT SESSIONS", MINT).bold()),
         ];
