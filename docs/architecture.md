@@ -1,0 +1,3 @@
+# Architecture decisions
+
+M0. Use Rust libraries with a small command driver. One local project writer owns SQLite and a bounded child process at a time. Typed events and a projection commit together. Use short-lived provider executions with explicitly selected text files in a disposable directory. Return edits for human review. Do not run repository commands from model text. Fresh prompts carry observed facts and separately labelled claims. Fail closed when prior work cannot be reconciled. No provider was invoked for inference during the audit.

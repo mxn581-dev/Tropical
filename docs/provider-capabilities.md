@@ -1,0 +1,19 @@
+# Provider audit · 23 December 2026
+
+This checkout began empty, on Ubuntu 24.04.5 x86_64 under WSL2, Bash 5.2.21. Rust was absent. Installed rustup stable 1.100.1 with rustfmt and Clippy. All four programs resolved under ~/.local/bin. Evidence consists of local --version and --help, codex exec [resume] --help, agy usage --help and the linked official documentation. Codex warned that creating aliases was read-only. No login, private files, account query or task execution was needed. Versions and help establish the advertised interface only. No Windows machine or subscription eligibility was verified.
+
+|Program and version|One turn / stream|Native continuity|Usage and limits|Permission controls|
+|---|---|---|---|---|
+|codex 0.180.0|exec --json - reads stdin, thread/turn/item JSONL|exec resume ID, thread_id|turn.completed usage, errors. App Server provides account/rateLimits/read with windows where supported|exec --sandbox read-only or workspace-write, --web-search disabled, --ephemeral. Resume flags differ|
+|claude 2.1.352|-p --verbose --output-format stream-json, assistant and result|--resume ID or --continue, unless --no-session-persistence|result usage, rate limit events when provided, no guaranteed balance|--permission-mode dontAsk, --tools, --strict-mcp-config, --disable-slash-commands|
+|agy 1.5.31|--input-format stream-json --output-format stream-json reads user events to EOF, emits init, step_update and result. Also -p TEXT|--conversation ID or --continue|result.usage, agy usage --json for visible model groups with reset information|--sandbox, --mode plan, --disable-slash-commands. Plan is not an OS sandbox|
+|qwen 0.30.3|stdin or positional prompt, --output-format stream-json. -p deprecated locally|--resume ID or --continue with recording|result usage, account quota depends on sign-in. No universal remaining subscription counter verified|--approval-mode plan, --safe-mode, --sandbox, --max-tool-calls|
+
+## Authentication and scope
+
+- [Codex execution](https://developers.openai.com/codex/noninteractive/), [App Server](https://developers.openai.com/codex/app-server/), [auth](https://developers.openai.com/codex/auth/), [pricing](https://learn.chatgpt.com/docs/pricing). Native ChatGPT and API options differ. Additional credits can apply after included limits.
+- [Claude CLI](https://code.claude.com/docs/en/cli-reference), [headless](https://code.claude.com/docs/en/headless), [terms and authentication](https://code.claude.com/docs/en/legal-and-compliance), [costs](https://code.claude.com/docs/en/costs). Run the unmodified binary. Users authenticate directly and pay under their own agreement. No intermediated login or resale. Bare mode bypasses subscription login and is unsuitable here.
+- [Antigravity headless](https://antigravity.google/docs/cli/headless/), [reference](https://antigravity.google/docs/cli/reference/), [quota visibility](https://antigravity.google/docs/cli/commands/usage/). Authenticate interactively beforehand. Account type affects quota visibility, API-key billing is distinct.
+- [Qwen headless](https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/), [authentication](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/). Qwen sign-in supports eligible subscriptions. Other configurations can use metered endpoints.
+
+Tropical targets disposable local CLI streams. They avoid long-running app servers, authenticated RPC sessions and provider-specific approval bridges. Codex App Server and agy/Qwen ACP are possible richer integrations. Native resume could restore a different access scope, so Tropical reconstructs context from local state. A token count, a generic 429, a successful version probe and an installed binary establish no remaining balance. Native billing, overages, plugins, hooks and permissions must be checked independently before enabling a CLI. No flags are assumed to cap subscription spending across these programs.
