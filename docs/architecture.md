@@ -5,3 +5,5 @@ M0. Use Rust libraries with a small command driver. One local project writer own
 M1. Four crates separate configuration/domain, adapters, UI and driver. Project means canonical launch directory. Store policy outside the checkout under a hash of this path. PATH discovery is separate from explicit version probes, and auth is never inferred. Only native executables are resolved on Windows.
 
 M2. The adapter selects arguments, encodes stdin and translates a bounded JSON stream. Drop raw stderr. Cancel through a watch channel, stop process groups on Unix and request tree termination on Windows. A successful exit without a terminal event is inconclusive. Python fixtures are test-only.
+
+M3. Codex and Claude translate complete message blocks as they arrive, ignore reasoning blocks, and only consider provider error envelopes for switching. Error strings are version sensitive. Tests use synthetic native-shaped JSON.
