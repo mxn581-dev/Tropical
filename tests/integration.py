@@ -88,6 +88,12 @@ class Handoff(unittest.TestCase):
         self.call("resume","--provider","codex")
         self.assertIn("complete",self.call("status"))
 
+    def test_other_streams(self):
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        for provider in ("qwen","antigravity"):
+            self.call("run","--provider",provider,"explain")
+            self.assertIn("complete",self.call("status"))
+
     def test_no_sharing(self):
         self.config.write_text(self.config.read_text().replace("handoff = true","handoff = false"))
         state=self.start(False)["state"]

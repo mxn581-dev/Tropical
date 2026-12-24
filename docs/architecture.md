@@ -11,3 +11,5 @@ M3. Codex and Claude translate complete message blocks as they arrive, ignore re
 M4. SQLite WAL with full synchronization writes a new immutable event and the current projection together. History survives projection compaction. The handoff includes the current selected text, bounded dialogue, structured user notes and provider-reported commands, distinct from local observations. Local state is plaintext. Retention deletes only expired completed sessions with no pending proposals.
 
 M5. A project lock serializes runs and approvals. A failed turn commits scratch edits and a checkpoint before another CLI sees any data. Both sides must allow handoff. Only confirmed quota failures may switch. Unknown outcomes require review. A separate single-file approval checks the content hash and starting bytes.
+
+M6. Antigravity consumes one user envelope and closes stdin. Qwen uses text stdin and stream-json output. Account quota retrieval is kept separate from local usage. Native authentication is untouched. Fixtures verify dispatch, not provider acceptance.

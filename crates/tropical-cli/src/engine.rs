@@ -65,8 +65,6 @@ fn choose(
         let access = c.providers.get(&candidate);
         let reason = if seen.contains(&candidate) {
             "already tried"
-        } else if !matches!(candidate, Provider::Codex | Provider::Claude) {
-            "adapter unavailable"
         } else if !access.is_some_and(|a| a.enabled && a.subscription_confirmed) {
             "authorization or subscription unconfirmed"
         } else if s.runs.iter().any(|old| {

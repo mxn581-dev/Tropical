@@ -32,11 +32,62 @@ impl Adapter for Native {
                 "--disable-slash-commands",
                 "--no-session-persistence",
             ],
-            _ => vec![],
+            Provider::Antigravity => vec![
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--mode",
+                "plan",
+                "--sandbox",
+                "--disable-slash-commands",
+            ],
+            Provider::Qwen => vec![
+                "--output-format",
+                "stream-json",
+                "--safe-mode",
+                "--approval-mode",
+                "plan",
+                "--max-tool-calls",
+                "0",
+                "--chat-recording=false",
+            ],
+        }
+    }
+    fn input(&self, prompt: &str) -> String {
+        if self.0 == Provider::Antigravity {
+            serde_json::json!({"event":"user","message":{"content":prompt}}).to_string() + "\n"
+        } else {
+            prompt.into()
         }
     }
     fn translate(&self, v: &Value, s: &mut Stream) -> Vec<E> {
         let mut out = vec![];
+        if self.0 == Provider::Antigravity {
+            match string(&v["event"]) {
+                "init" => out.push(E::NativeSession(string(&v["conversation_id"]).into())),
+                "step_update" => {
+                    let step = &v["step_update"];
+                    if step["step_type"] == "agent_response" {
+                        message(s, &step["text_delta"], &mut out)
+                    }
+                }
+                "result" => {
+                    let r = &v["result"];
+                    if r["status"] == "SUCCESS" {
+                        s.completed = true;
+                        if !s.text {
+                            message(s, &r["response"], &mut out)
+                        }
+                    } else {
+                        fail(s, &r["error"], r)
+                    }
+                    usage(&r["usage"], &mut out);
+                }
+                _ => (),
+            }
+            return out;
+        }
         match string(&v["type"]) {
             "permission_request" | "control_request" => {
                 out.push(E::PermissionRequested("native request denied".into()));
@@ -215,4 +266,16 @@ mod tests {
             assert!(!kind.exhausted())
         }
     }
+}
+#[test]
+fn agy_deltas_and_completion() {
+    let a = Native(Provider::Antigravity);
+    let mut s = Stream::default();
+    assert!(a.input("hi").ends_with('\n'));
+    let event = serde_json::json!({"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"yes"}});
+    assert_eq!(a.translate(&event, &mut s).len(), 1);
+    let result =
+        serde_json::json!({"event":"result","result":{"status":"SUCCESS","response":"yes"}});
+    assert!(a.translate(&result, &mut s).is_empty());
+    assert!(s.completed);
 }
