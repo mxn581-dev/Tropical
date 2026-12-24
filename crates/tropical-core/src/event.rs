@@ -27,6 +27,7 @@ impl Failure {
 pub enum Event {
     SessionStarted,
     Permissions(crate::Permission),
+    EffortSelected(crate::Effort),
     WritePrepared(crate::Revision),
     WriteAborted,
     Reverted(String),

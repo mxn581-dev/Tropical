@@ -22,7 +22,7 @@ fn metadata(u: &mut Screen, p: &Project) -> Result<()> {
     u.refresh();
     Ok(())
 }
-fn display(u: &mut Screen, event: Event) {
+fn display(u: &mut Screen, selected: Option<Provider>, event: Event) {
     match event {
         Event::AssistantDelta(delta) => {
             u.mood = Mood::Working;
@@ -47,7 +47,8 @@ fn display(u: &mut Screen, event: Event) {
                 u.info(format!("{old} → {p}   ·   context continued"))
             }
             u.last_provider = Some(p);
-            u.active = format!("{p} · {}", u.model.as_deref().unwrap_or("Native default"));
+            let model = u.model.as_deref().filter(|_| selected == Some(p));
+            u.active = format!("{p} · {}", model.unwrap_or("Native default"));
             u.preview.clear();
             u.usage.clear();
             u.mood = Mood::Thinking;
@@ -76,6 +77,29 @@ fn display(u: &mut Screen, event: Event) {
     }
 }
 
+#[test]
+fn handoff_keeps_effort_and_uses_the_receiving_providers_model() {
+    let mut screen = Screen::default();
+    screen.effort = Effort::High;
+    screen.model = Some("chosen-for-codex".into());
+    let selected = Some(Provider::Codex);
+    display(
+        &mut screen,
+        selected,
+        Event::ProviderChanged(Provider::Codex),
+    );
+    assert_eq!(screen.active, "codex · chosen-for-codex");
+    display(
+        &mut screen,
+        selected,
+        Event::ProviderChanged(Provider::Claude),
+    );
+    assert_eq!(screen.active, "claude · Native default");
+    display(&mut screen, selected, Event::Model("reported".into()));
+    assert_eq!(screen.active, "claude · reported");
+    assert_eq!(screen.effort, Effort::High);
+}
+
 fn help() -> String {
     let mut text = "# Commands\n".to_string();
     for (cmd, about) in tropical_tui::COMMANDS {
@@ -87,7 +111,7 @@ fn help() -> String {
 /route POLICY    /memory CATEGORY TEXT    /sessions SEARCH
 /permissions plan | ask | auto-edit | auto | full | reset
 Shift-Tab cycles ordinary profiles. /approve reviews the next operation.
-Effort uses each provider’s native default.
+/effort default | low | medium | high | xhigh | max · model dependent
 
 # Keys
 Ctrl-P models   Ctrl-R sessions   Ctrl-T tools   Ctrl-J newline
@@ -162,6 +186,15 @@ async fn command(
     let mut db = open(p)?;
     match cmd {
         "/help" => u.say(help()),
+        "/effort" if arg.is_empty() => u.effort_picker(),
+        "/effort" => {
+            let level: Effort = arg.parse().map_err(anyhow::Error::msg)?;
+            if let Some(id) = ws.id {
+                super::engine::select_effort(p, id, level)?;
+            }
+            u.effort = level;
+            u.notice(format!("{level} effort · model dependent"));
+        }
         "/permissions" => permissions(u, p, ws, arg)?,
         "/plan" => permissions(u, p, ws, "plan")?,
         "/auto" => permissions(u, p, ws, "auto")?,
@@ -189,6 +222,7 @@ async fn command(
         }
         "/new" => {
             ws.id = None;
+            u.effort = Effort::Default;
             u.permission = db.preference(p)?.0;
             u.session = false;
             u.recall(std::iter::empty());
@@ -273,10 +307,9 @@ async fn command(
             if cmd == "/switch" || ws.id != Some(s.id) {
                 ws.provider = None;
                 u.model = None;
-            }
-            if ws.id != Some(s.id) || cmd == "/switch" {
                 u.permission = approval::effective(p, &db, Some(&s))?;
             }
+            u.effort = s.effort;
             ws.id = Some(s.id);
             u.clear();
             u.last_answer.clear();
@@ -290,7 +323,7 @@ async fn command(
                 _ => None,
             }));
             for r in tail {
-                display(u, r.event);
+                display(u, ws.provider, r.event);
             }
             u.mood = Mood::Idle;
             if ws.provider.is_none()
@@ -318,6 +351,7 @@ async fn command(
                     return Ok(None);
                 }
                 return Ok(Some(Request {
+                    effort: Some(u.effort),
                     permission: u.permission,
                     id: ws.id,
                     autonomous: None,
@@ -339,9 +373,10 @@ async fn command(
             if ws.id.is_none() {
                 u.notice(if cmd == "/status" {
                     format!(
-                        "{} · {} · {} selected files",
+                        "{} · {} · {} effort · {} selected files",
                         u.route,
                         u.active,
+                        u.effort,
                         p.config.files.len()
                     )
                 } else if u.recent.is_empty() {
@@ -436,6 +471,7 @@ async fn command(
                 u.model.as_deref().unwrap_or("Native default")
             );
             return Ok(Some(Request {
+                effort: Some(u.effort),
                 permission: u.permission,
                 id: ws.id,
                 autonomous: None,
@@ -467,6 +503,7 @@ pub async fn launch(
     mut p: Project,
     load: Option<Uuid>,
     selection: Option<Permission>,
+    effort: Option<Effort>,
 ) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
@@ -497,6 +534,13 @@ pub async fn launch(
     } else {
         start(&mut u, &p, &ws)?;
     }
+    if let Some(level) = effort {
+        if let Some(id) = ws.id {
+            super::engine::select_effort(&p, id, level)?;
+        }
+        u.effort = level;
+        u.refresh();
+    }
     if let Some(mode) = selection {
         if mode == Permission::Full {
             u.permission = mode
@@ -509,7 +553,7 @@ pub async fn launch(
     loop {
         while let Ok((session, event)) = events.try_recv() {
             ws.id = Some(session);
-            display(&mut u, event)
+            display(&mut u, ws.provider, event)
         }
         if busy
             .as_ref()
@@ -519,7 +563,7 @@ pub async fn launch(
             let outcome = handle.await?;
             while let Ok((session, event)) = events.try_recv() {
                 ws.id = Some(session);
-                display(&mut u, event)
+                display(&mut u, ws.provider, event)
             }
             u.preview.clear();
             match outcome {
@@ -665,6 +709,8 @@ pub async fn launch(
                     && open(&p)?.get(Some(id)).is_err()
                 {
                     ws.id = None;
+                    u.effort = Effort::Default;
+                    u.permission = open(&p)?.preference(&p)?.0;
                     u.last_provider = None;
                     u.last_answer.clear();
                     u.recall(std::iter::empty());

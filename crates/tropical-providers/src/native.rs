@@ -1,6 +1,6 @@
 use crate::{Adapter, Stream};
 use serde_json::Value;
-use tropical_core::{Event as E, Failure as F, Provider};
+use tropical_core::{Effort, Event as E, Failure as F, Provider};
 
 pub fn supports_unattended(p: Provider) -> bool {
     p != Provider::Antigravity
@@ -79,6 +79,35 @@ impl Adapter for Native {
                 "--chat-recording=false",
             ],
         }
+    }
+    fn configure_effort(
+        &self,
+        level: Effort,
+        cwd: &std::path::Path,
+        args: &mut Vec<&str>,
+    ) -> anyhow::Result<()> {
+        if level == Effort::Default {
+            return Ok(());
+        }
+        match self.0 {
+            Provider::Claude | Provider::Antigravity => args.extend(["--effort", level.key()]),
+            Provider::Codex => {
+                // exec reads the prompt from its final positional stdin marker.
+                let end = args.len() - 1;
+                args.splice(end..end, ["--effort", level.key()]);
+            }
+            Provider::Qwen => {
+                // The headless CLI has no --effort. Create a single-use project
+                // setting in fresh scratch, refusing any preexisting directory.
+                use std::io::Write;
+                let dir = cwd.join(".qwen");
+                std::fs::create_dir(&dir)?;
+                let mut settings = std::fs::File::create_new(dir.join("settings.json"))?;
+                let value = serde_json::json!({"model":{"reasoningEffort":level}});
+                settings.write_all(value.to_string().as_bytes())?;
+            }
+        }
+        Ok(())
     }
     fn unattended_args(&self) -> anyhow::Result<Vec<&'static str>> {
         anyhow::ensure!(

@@ -43,6 +43,20 @@ if name=="qwen":
     assert "qwen-subscription" in sys.argv
 if name=="claude":
     assert "--restricted" in sys.argv and "--include-partial-messages" in sys.argv
+if "EXPECT_EFFORT" in os.environ:
+    effort = os.environ["EXPECT_EFFORT"]
+    settings = Path(".qwen/settings.json")
+    if effort == "default":
+        assert "--effort" not in sys.argv and not settings.exists()
+    elif name == "qwen":
+        assert "--effort" not in sys.argv
+        assert json.loads(settings.read_text()) == {"model": {"reasoningEffort": effort}}
+    else:
+        assert sys.argv.count("--effort") == 1
+        assert sys.argv[sys.argv.index("--effort") + 1] == effort
+        assert not settings.exists()
+    if name == "codex":
+        assert sys.argv[-1] == "-" and "shell_tool" in sys.argv
 if mode=="operation":
     if name=="codex":
         assert "shell_tool" in sys.argv and 'approval_policy="never"' in sys.argv

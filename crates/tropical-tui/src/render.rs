@@ -398,7 +398,7 @@ fn status(u: &Screen, width: u16) -> Line<'static> {
     let tint = permission_color(u.permission);
     let mode = u.permission.to_string();
     let suffix = format!(" · {}", u.route);
-    let effort = " · Default effort · ";
+    let effort = format!(" · {} effort · ", u.effort);
     let reserved = effort.width() + mode.width() + suffix.width();
     if width as usize <= reserved + 6 {
         return Line::from(span(mode, tint).bold());

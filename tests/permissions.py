@@ -58,6 +58,49 @@ argv=["python3","-B","answer.py"]
         key = self.call("review").split()[-1]
         self.call("review", "--decision", choice, "--digest", key, *args, ok=ok)
 
+    def test_effort_all_adapters(self):
+        # The adapters must use the requested native interface and keep Plan intact.
+        self.env.update(PROFILE="plan", OPERATION="Plan in prose")
+        settings = self.repo / ".qwen/settings.json"
+        settings.parent.mkdir()
+        settings.write_text('{"model":{"reasoningEffort":"medium"}}')
+        for name in ("codex", "claude", "qwen", "antigravity"):
+            for level in ("default", "low", "medium", "high", "xhigh", "max"):
+                with self.subTest(provider=name, effort=level):
+                    self.env.update(EXPECT_EFFORT=level)
+                    self.call("--plan", "run", "--provider", name, "--effort", level, "demo")
+                    state = self.state()
+                    self.assertEqual(state["effort"], level)
+                    self.assertEqual(state["permissions"]["mode"], "plan")
+        self.assertEqual(settings.read_text(), '{"model":{"reasoningEffort":"medium"}}')
+        self.assertFalse((self.repo.parent / ".qwen").exists())
+        self.env.update(EXPECT_EFFORT="high", OPERATION=json.dumps(EDIT))
+        self.call("--effort", "high", "run", "--provider", "qwen", "attempt edit", ok=False)
+        self.assertFalse(self.state()["files"]["proposed"])
+        self.assertIn("40", self.answer.read_text())
+
+    def test_effort_continuity(self):
+        self.env.update(EXPECT_EFFORT="high", PROFILE="auto", FAKE_codex="quota",
+                        OPERATION=json.dumps(EDIT))
+        self.call("--effort", "high", "--auto", "run", "--provider", "codex", "demo")
+        state = self.state()
+        self.assertEqual(state["runs"], ["codex", "claude"])
+        self.assertIn("42", self.answer.read_text())
+        self.assertEqual(state["effort"], "high")
+        self.env.update(OPERATION="Review only")
+        self.call("resume", "--message", "continue", "--provider", "qwen")
+        self.assertIn("High effort", self.call("status"))
+        self.env.update(EXPECT_EFFORT="low")
+        self.call("resume", "--effort", "low", "--message", "shorter", "--provider", "claude")
+        self.assertEqual(self.state()["effort"], "low")
+        self.env.update(EXPECT_EFFORT="default")
+        self.call("resume", "--effort", "reset", "--message", "reset", "--provider", "qwen")
+        doc = json.loads(self.call("export"))
+        levels = [r["event"]["EffortSelected"] for r in doc["history"] if "EffortSelected" in r["event"]]
+        self.assertEqual(levels, ["high", "low", "default"])
+        self.call("--effort", "high --yolo", "run", "invalid", ok=False)
+        self.assertEqual(self.state()["id"], state["id"])
+
     def test_profiles(self):
         for provider in ("codex", "claude", "qwen", "antigravity"):
             with self.subTest(provider=provider):

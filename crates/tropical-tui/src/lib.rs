@@ -35,6 +35,7 @@ pub struct Screen {
     pub cwd: String,
     pub route: String,
     pub permission: tropical_core::Permission,
+    pub effort: tropical_core::Effort,
     review: Option<String>,
     review_top: u16,
     instructions: Option<String>,

@@ -30,6 +30,8 @@ pub struct State {
     pub provider: Option<Provider>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default)]
+    pub effort: crate::Effort,
     pub runs: Vec<Provider>,
     pub active: BTreeSet<String>,
     pub notes: BTreeMap<String, Vec<String>>,
@@ -72,6 +74,7 @@ impl State {
     fn update(&mut self, event: &Event) {
         use Event::*;
         match event {
+            EffortSelected(level) => self.effort = *level,
             Permissions(mode) => self.permissions.mode = *mode,
             Paused => self.status = "paused".into(),
             Resolved => {
@@ -550,14 +553,33 @@ impl State {
             .map(|p| p.to_string())
             .unwrap_or("none".into());
         format!(
-            "{} · {} · {name} · model {}\n{}\n{} proposed changes",
+            "{} · {} · {name} · model {} · {} effort\n{}\n{} proposed changes",
             self.id,
             self.status,
             self.model.as_deref().unwrap_or("unknown"),
+            self.effort,
             self.current,
             self.files.proposed.len()
         )
     }
+}
+
+#[test]
+fn legacy_sessions_keep_permissions_when_effort_changes() {
+    use crate::{Effort, Permission};
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    let mut state = State::default();
+    db.append(&mut state, Event::Permissions(Permission::Plan))
+        .unwrap();
+    let mut legacy = serde_json::to_value(&state).unwrap();
+    legacy.as_object_mut().unwrap().remove("effort");
+    let mut loaded: State = serde_json::from_value(legacy).unwrap();
+    assert_eq!(loaded.effort, Effort::Default);
+    db.append(&mut loaded, Event::EffortSelected(Effort::Max))
+        .unwrap();
+    let saved = db.get(Some(state.id)).unwrap();
+    assert_eq!(saved.effort, Effort::Max);
+    assert_eq!(saved.permissions.mode, Permission::Plan);
 }
 
 #[test]
@@ -571,6 +593,7 @@ fn failed_terminal_batch_rolls_back_cooldown_and_projection() {
         db.append_batch(
             &mut s,
             [
+                Event::EffortSelected(crate::Effort::High),
                 Event::QuotaExhausted {
                     kind: Failure::Weekly,
                     reset: None
@@ -583,6 +606,8 @@ fn failed_terminal_batch_rolls_back_cooldown_and_projection() {
     );
     assert_eq!(db.history(s.id).unwrap().len(), 1);
     assert_eq!(db.get(None).unwrap().status, "running");
+    assert_eq!(db.get(None).unwrap().effort, crate::Effort::Default);
+    assert_eq!(s.effort, crate::Effort::Default);
     assert_eq!(s.status, "running");
     assert_eq!(db.cooldown(Provider::Qwen).unwrap(), None);
 }

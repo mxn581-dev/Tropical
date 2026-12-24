@@ -5,7 +5,7 @@ use tokio::{
     process::Command,
     sync::watch,
 };
-use tropical_core::{Event, Failure};
+use tropical_core::{Effort, Event, Failure};
 pub trait Adapter {
     fn command_report(&self, _: &Value) -> bool {
         false
@@ -14,6 +14,18 @@ pub trait Adapter {
         false
     }
     fn args(&self) -> Vec<&'static str>;
+    fn configure_effort(
+        &self,
+        level: Effort,
+        _cwd: &Path,
+        _args: &mut Vec<&str>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            level == Effort::Default,
+            "this adapter has no effort override"
+        );
+        Ok(())
+    }
     fn unattended_args(&self) -> anyhow::Result<Vec<&'static str>> {
         anyhow::bail!("no unattended adapter")
     }
@@ -35,6 +47,7 @@ pub struct Stream {
 pub struct Job<'a> {
     pub exe: &'a Path,
     pub unattended: bool,
+    pub effort: Effort,
     pub review_scratch: bool,
     pub allow_reported_commands: bool,
     pub model: Option<&'a str>,
@@ -54,6 +67,7 @@ pub async fn execute(
     } else {
         adapter.args()
     };
+    adapter.configure_effort(job.effort, job.cwd, &mut args)?;
     if let Some(model) = job.model {
         let pos = args.len() - usize::from(args.last() == Some(&"-"));
         args.splice(pos..pos, ["--model", model]);
@@ -157,6 +171,7 @@ async fn hangs_are_bounded() {
     let job = Job {
         exe: Path::new("/bin/sleep"),
         unattended: false,
+        effort: Effort::Default,
         review_scratch: false,
         allow_reported_commands: false,
         model: None,

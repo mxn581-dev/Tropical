@@ -2,6 +2,14 @@
 
 See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
 
+## Permissions and reasoning effort
+
+The Linux x86-64 build passed formatting, Clippy with warnings denied, 30 Rust tests, 36 integration tests and 11 permission and effort tests. The installer checks and release startup benchmark passed. The installed binary matched the locked release byte for byte. The installed terminal tour exercised the effort picker, mid-conversation changes, switching sessions and reset at 80 × 24, 100 × 30, 120 × 40 and 160 × 50. The [effort previews](permissions.md#terminal-previews) use the 100 × 30 captures with a sample temporary path.
+
+Git repositories, file writes, isolation checks, journal recovery and terminal interaction ran locally. Provider replies and failovers used fixtures. The tests checked the arguments and temporary settings for six effort choices on each adapter. Native checks covered installed help and Qwen’s settings loader. No live model requests were made to measure the resulting reasoning budget.
+
+## Previous terminal checks
+
 The [terminal gallery and acceptance report](terminal.md) cover the installed redesign, including its live two-provider check and separate fixture tests. The following measurements and test counts describe earlier builds.
 
 # Earlier Tropical 0.3.0 verification

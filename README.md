@@ -162,7 +162,7 @@ This leaves backups, [project policies and sessions](docs/configuration.md) and 
 
 ## Screenshots
 
-Select a capture to read it at full size. These screens use simulated accounts, replies and limits. Reasoning effort uses the provider’s default.
+Select a capture to read it at full size. These screens use simulated accounts, replies and limits. Use [`/effort`](docs/permissions.md#reasoning-effort) to choose a reasoning level before or during a conversation. The default leaves the choice to the provider.
 
 <table>
   <tr>

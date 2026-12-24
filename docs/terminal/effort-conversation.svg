@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" font-family="DejaVu Sans Mono,monospace" font-size="16" xml:space="preserve">
+<rect width="1000" height="630" fill="#101617"/>
+<text x="40" y="37" textLength="80" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="bold">Tropical</text>
+<text x="730" y="37" textLength="230" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">/tmp/workspace01/island</text>
+<text x="40" y="58" textLength="220" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">codex · Native default</text>
+<text x="260" y="58" textLength="190" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal"> · Medium effort · </text>
+<text x="450" y="58" textLength="30" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="bold">Ask</text>
+<text x="480" y="58" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal"> · Manual</text>
+<text x="40" y="100" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">▌ </text>
+<rect x="60" y="84" width="60" height="21" fill="#192224"/>
+<text x="60" y="100" textLength="60" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="bold">hello </text>
+<text x="0" y="142" textLength="1000" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">    Hello! What are we working on?                                                                  </text>
+<text x="40" y="184" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">▌ </text>
+<rect x="60" y="168" width="330" height="21" fill="#192224"/>
+<text x="60" y="184" textLength="330" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="bold">Show me a Python clamp function. </text>
+<text x="40" y="205" textLength="430" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="normal">  ◇  claude → codex   ·   context continued</text>
+<text x="40" y="226" textLength="180" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="normal">  ◇  Tool finished</text>
+<text x="0" y="268" textLength="1000" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">    Use a single expression to keep the value inside both bounds.                                   </text>
+<text x="40" y="310" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">```python</text>
+<text x="40" y="331" textLength="40" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="normal">def </text>
+<text x="80" y="331" textLength="920" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">clamp(x, low, high):                                                                        </text>
+<text x="80" y="352" textLength="70" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="normal">return </text>
+<text x="150" y="352" textLength="850" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">min(high, max(low, x))                                                               </text>
+<text x="40" y="373" textLength="30" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">```</text>
+<text x="0" y="415" textLength="170" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">    For example, </text>
+<rect x="170" y="399" width="160" height="21" fill="#192224"/>
+<text x="170" y="415" textLength="160" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="normal">clamp(12, 0, 10)</text>
+<text x="330" y="415" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal"> returns </text>
+<text x="420" y="415" textLength="20" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="bold">10</text>
+<text x="440" y="415" textLength="560" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">.                                                       </text>
+<rect x="40" y="525" width="920" height="21" fill="#192224"/>
+<rect x="40" y="546" width="20" height="21" fill="#192224"/>
+<rect x="60" y="546" width="10" height="21" fill="#192224"/>
+<text x="60" y="562" textLength="10" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="bold">❯</text>
+<rect x="70" y="546" width="20" height="21" fill="#192224"/>
+<rect x="90" y="546" width="850" height="21" fill="#192224"/>
+<text x="90" y="562" textLength="850" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">▏Continue the conversation…                                                          </text>
+<rect x="940" y="546" width="20" height="21" fill="#192224"/>
+<rect x="40" y="567" width="920" height="21" fill="#192224"/>
+<text x="40" y="604" textLength="310" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">Medium effort · model dependent</text>
+<text x="580" y="604" textLength="380" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">Ctrl-P models    Ctrl-T tools    /help</text>
+</svg>

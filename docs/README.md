@@ -9,6 +9,7 @@ Start with [installation and your first task](../README.md#quick-start). Use an 
 | Pick a model, resume a task or review an edit | [Operator guide](guide.md) |
 | Learn the terminal shortcuts and setup flow | [Terminal gallery](terminal.md) |
 | Set file access, sharing and routing rules | [Configuration](configuration.md) and [example TOML](../examples/config.toml) |
+| Set reasoning effort | [Effort levels and provider support](permissions.md#reasoning-effort) |
 | Choose permissions or undo an edit | [Permissions and recovery](permissions.md) |
 | Check which providers can take over a session | [Capability matrix](provider-capabilities.md) |
 | Understand what leaves my machine | [Security and data boundaries](security.md) |

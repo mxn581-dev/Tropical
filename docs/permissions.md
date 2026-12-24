@@ -1,6 +1,6 @@
 # Permissions and autonomy
 
-Use `/permissions` before a session or between turns. Shift+Tab cycles Plan, Ask, Auto-edit and Auto. The bar shows the provider, model, native default effort, effective Tropical profile and routing policy. Routing Auto controls which provider to use. Permission Auto controls which operations can proceed.
+Use `/permissions` before a session or between turns. Shift+Tab cycles Plan, Ask, Auto-edit and Auto. The bar shows the provider, model, requested reasoning effort, effective Tropical profile and routing policy. Routing Auto controls which provider to use. Permission Auto controls which operations can proceed.
 
 | Profile | Selected workspace files | Commands | Network |
 |---|---|---|---|
@@ -11,6 +11,27 @@ Use `/permissions` before a session or between turns. Shift+Tab cycles Plan, Ask
 | Full access · coral | Apply eligible edits | Broader literal argv in isolation, with review for destructive requests | Review |
 
 Review can use an existing exact grant. The network column concerns model-requested HTTPS checks. Discovery, native authentication, quota checks and sending a task to a provider are separate from tool permissions. They can contact the provider. Tropical requires explicit provider authorization for inference.
+
+## Reasoning effort
+
+Use `/effort` to open the picker before your first message or between turns. Select `default`, `low`, `medium`, `high`, `xhigh` or `max`. You can also type a command such as `/effort high`. Both `/effort reset` and `/effort default` remove Tropical’s override.
+
+```sh
+tropical --effort medium
+tropical --plan --effort high run --provider codex "Find the cause of the failing check"
+tropical resume --effort low --message "Summarize the findings"
+```
+
+Tropical saves the choice with the conversation. Retries and handoffs carry the same request. Switching or resuming restores the saved level unless you supply an override. New conversations and older sessions without a saved choice use Default. The effort setting leaves file access, permission checks, approval rules and routing unchanged.
+
+The status bar shows the **requested** level. Each model can interpret the level differently, limit it, ignore it or reject the request. Higher effort can consume more time or quota. If a model rejects a level, try Default. Tropical sends no effort override for Default.
+
+| Installed CLI | How Tropical requests effort |
+|---|---|
+| [Claude Code 2.1.352](https://code.claude.com/docs/en/model-config) | Passes `--effort LEVEL` in the restricted headless invocation. Availability depends on model. |
+| [Codex 0.180.0](https://developers.openai.com/codex/config-reference/) | Passes `exec --effort LEVEL` before the stdin marker. The selected model determines the available reasoning levels. |
+| [Qwen Code 0.30.3](https://qwenlm.github.io/qwen-code-docs/en/users/configuration/settings/) | Sets `model.reasoningEffort` in a new `.qwen/settings.json` inside the disposable provider directory. Leaves the project and user settings untouched. Native settings precedence and model support still apply. |
+| [Antigravity 1.6.4](https://antigravity.google/docs/cli/headless/) | Passes `--effort LEVEL` with the plan and sandbox flags. The native `none` option is distinct from Tropical’s Default. |
 
 ## Select and reset
 
@@ -73,7 +94,7 @@ Local Linux versions and help were inspected for this implementation. The links 
 | [Claude Code 2.1.352](https://code.claude.com/docs/en/cli-reference) | [Permissions](https://code.claude.com/docs/en/permissions) include manual, plan, acceptEdits, auto, dontAsk and bypassPermissions. Sandbox and tool availability are separate controls. | Restricted safe mode, empty built-in tool set, strict MCP, dontAsk, permission prompts off, slash commands and persistence off. Eligible for bounded work. |
 | [Codex 0.180.0](https://developers.openai.com/codex/agent-approvals-security/) | Read-only, workspace-write and danger-full-access sandboxes. On-request, never and automatic review options. Read-only alone can still run commands. | [Ephemeral exec](https://developers.openai.com/codex/noninteractive/) with read-only sandbox, never request escalation, shell_tool disabled, web search disabled, no subagents or memory reads, user configuration ignored. Eligible for bounded work. The legacy read-only follow-up flag retains the reviewed-session gate and report handling with shell disabled. |
 | [Qwen Code 0.30.3](https://qwenlm.github.io/qwen-code-docs/en/users/features/approval-mode/) | Plan, default, auto-edit, classifier-driven auto and yolo. [Sandbox backends](https://qwenlm.github.io/qwen-code-docs/en/users/features/sandbox/) depend on platform. | Safe mode, plan, zero tool calls, subscription mode, chat recording off. No container backend assumed. Eligible for bounded work. |
-| [Antigravity 1.6.3](https://antigravity.google/docs/cli/headless/) | Plan, accept-edits, auto, terminal sandbox and [allow, ask and deny rules](https://antigravity.google/docs/permissions/). [Tool permission settings](https://antigravity.google/docs/settings/?tab=cli) are distinct from agent mode. | Plan, embedded server, sandbox, slash commands off, session-only strict settings denying file, command, web and MCP actions. Refuses reported permissive modes. Excluded from unattended routing because no verified global tool-off switch was found. |
+| [Antigravity 1.6.4](https://antigravity.google/docs/cli/headless/) | Plan, accept-edits, auto, terminal sandbox and [allow, ask and deny rules](https://antigravity.google/docs/permissions/). [Tool permission settings](https://antigravity.google/docs/settings/?tab=cli) are distinct from agent mode. | Plan, embedded server, sandbox, slash commands off, session-only strict settings denying file, command, web and MCP actions. Refuses reported permissive modes. Excluded from unattended routing because no verified global tool-off switch was found. |
 
 The ordinary response protocol accepts one complete JSON object with `tropical_files` mapping selected paths to replacement text, optionally one `tropical_command` argument array or `tropical_get` HTTPS URL. Prose never runs. Native control requests cannot grant authority. Unknown or incompatible launch options fail the attempt. The adapter flags assume trusted native installations honoring documented behavior. A native CLI itself still needs account and network access. A tool notification may arrive after an effect. These restrictions cannot contain a malicious provider executable.
 
@@ -83,11 +104,15 @@ Local commands require Linux x86-64, unprivileged user namespaces, util-linux to
 
 Network checks are separate, explicit HTTPS GETs through system curl with a clean environment, no redirects, no query strings or embedded credentials, and no response body returned to the agent. Inspect the exact URL, including any data in the path. Other request types are unsupported. The command and GET runners refuse execution on unverified platforms.
 
-**Observed locally** — CLI versions and help, Rust tests and lint, temporary Git repositories, child process isolation, Python compilation, linting, tests and formatting, conflicts, symlink denial, journal failure injection, undo and terminal interaction. The captures below are from the fixture terminal tour.
+**Observed locally** — CLI versions and help, the installed Qwen settings loader reading `high` in a temporary project, Rust tests and lint, temporary Git repositories, child process isolation, Python compilation, linting, tests and formatting, conflicts, symlink denial, journal failure injection, undo and terminal interaction. The captures below are from the fixture terminal tour.
 
-**Simulated** — All five profiles against all four native-shaped fixture streams, quota failover, denials and interruptions. No live inference, live quota exhaustion or successful external network request was used for this change. Windows command execution and live provider enforcement were not tested. Previous live observations are [historical](provider-capabilities.md).
+**Simulated** — All five profiles and all six effort choices against all four native-shaped fixture streams, quota failover, denials and interruptions. Tests inspect launch arguments and disposable settings. Actual model reasoning budgets remain unverified. No live inference, live quota exhaustion or successful external network request was used for this change. Windows command execution and live provider enforcement were not tested. Previous live observations are [historical](provider-capabilities.md).
 
 ## Terminal previews
+
+![Reasoning effort picker](terminal/effort-picker.svg)
+
+![Medium effort in a conversation](terminal/effort-conversation.svg)
 
 ![Profile picker](terminal/permissions-picker.svg)
 

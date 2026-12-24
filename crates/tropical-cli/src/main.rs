@@ -16,6 +16,9 @@ use uuid::Uuid;
     about = "Local coding sessions across agent CLIs"
 )]
 struct Cli {
+    /// Session reasoning effort (default, low, medium, high, xhigh, max)
+    #[arg(long, global = true)]
+    effort: Option<Effort>,
     /// Read-only analysis
     #[arg(long,global=true,conflicts_with_all=["permissions","auto","auto_edit"])]
     plan: bool,
@@ -150,6 +153,7 @@ enum Action {
 fn show(event: &Event) {
     match event {
         Event::SessionStarted | Event::AssistantDelta(_) => (),
+        Event::EffortSelected(level) => println!("Requested effort · {level}"),
         Event::RateWindow(w) => println!("{}", w.summary()),
         Event::AssistantMessage(s) => println!("{}", clean(s)),
         Event::CompletionReport(s) => println!("CompletionReport · {}", clean(s)),
@@ -198,6 +202,14 @@ async fn submit(p: &Project, request: Request) -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let args = Cli::parse();
+    ensure!(
+        args.effort.is_none()
+            || matches!(
+                args.command,
+                None | Some(Action::Run { .. } | Action::Resume { .. })
+            ),
+        "use --effort with run, resume or the interactive terminal"
+    );
     let mut p = Project::open()?;
     let mut selection = if args.plan {
         Some(Permission::Plan)
@@ -306,7 +318,7 @@ async fn main() -> Result<()> {
             println!("Created {} · all providers disabled", p.path().display());
         }
         Some(Action::Doctor | Action::Providers) => tropical_providers::doctor(&p.config).await,
-        None => ui::launch(p, None, selection).await?,
+        None => ui::launch(p, None, selection, args.effort).await?,
         Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
         Some(Action::Run {
             provider,
@@ -317,6 +329,7 @@ async fn main() -> Result<()> {
             submit(
                 &p,
                 Request {
+                    effort: args.effort,
                     id: None,
                     permission: selection.unwrap_or(open(&p)?.preference(&p)?.0),
                     autonomous: (args.auto || overnight).then_some(overnight),
@@ -345,7 +358,7 @@ async fn main() -> Result<()> {
                 && db.list()?.is_empty()
             {
                 if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-                    return ui::launch(p, None, selection).await;
+                    return ui::launch(p, None, selection, args.effort).await;
                 }
                 println!("No saved conversations yet. Launch tropical to start one.");
                 return Ok(());
@@ -354,14 +367,21 @@ async fn main() -> Result<()> {
             let id = state.id;
             if state.status == "complete" && message.is_none() && provider.is_none() {
                 if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-                    return ui::launch(p, Some(id), selection).await;
+                    return ui::launch(p, Some(id), selection, args.effort).await;
                 }
-                println!("{}\nUse --message for a follow-up", state.summary());
+                if let Some(level) = args.effort {
+                    engine::select_effort(&p, id, level)?;
+                }
+                println!(
+                    "{}\nUse --message for a follow-up",
+                    db.get(Some(id))?.summary()
+                );
                 return Ok(());
             }
             submit(
                 &p,
                 Request {
+                    effort: args.effort,
                     id: Some(id),
                     permission: selection.unwrap_or(approval::effective(&p, &db, Some(&state))?),
                     autonomous: args.auto.then_some(false),

@@ -65,6 +65,10 @@ def tour(root, width, height):
         assert "hello" in wait("claude selected")
         send("Escape")
         wait("describe a task","welcome")
+        send("/effort","Enter")
+        wait("Reasoning effort","effort-picker")
+        send("high","Enter")
+        wait("High effort · model dependent")
         send("/permissions","Enter")
         wait("Isolated commands","profiles")
         send("Escape")
@@ -104,7 +108,9 @@ def tour(root, width, height):
         wait("Started","tools")
         wait("clamp(12")
         send("C-t")
-        wait("Turn complete","conversation")
+        assert "High effort" in wait("Turn complete","conversation")
+        send("/effort medium","Enter")
+        wait("Medium effort · model dependent","effort-conversation")
         send("/")
         wait("/sessions","commands")
         send("Escape")
@@ -120,10 +126,11 @@ def tour(root, width, height):
         wait("Switching","failover")
         wait("Turn complete","continued")
         state=json.loads(subprocess.check_output([EXE,"export"],cwd=project,env=env))["state"]
+        assert state["effort"]=="medium"
         assert state["runs"]==["claude","codex","codex","codex","claude"] and state["status"]=="complete"
         for msg in ("Review the argument parser","Explain the cache policy"):
             send("/new","Enter")
-            wait("Recent")
+            assert "Default effort" in wait("Recent")
             send(msg,"Enter")
             wait("Turn complete")
         send("/new","Enter")
@@ -136,6 +143,10 @@ def tour(root, width, height):
         send("C-p")
         assert "Limit" in wait("Provider and model")
         send("Escape")
+        send("/switch " + state["id"], "Enter")
+        assert "Medium effort" in wait("Session loaded")
+        send("/effort reset", "Enter")
+        wait("Default effort · model dependent")
         send("C-c")
         if width==100:
             time.sleep(.2)

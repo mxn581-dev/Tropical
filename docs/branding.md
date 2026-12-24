@@ -52,7 +52,7 @@ The first checks used a clean export of `623a5eb`. After the permissions update 
 
 ## Demo and provider coverage
 
-The film uses color terminal cells captured from Tropical in an 82 × 24 tmux pane. The frame title, progress strip and simulation label are presentation elements. Temporary paths and the session identifier were replaced for display. The project had two authorized fixture CLIs, context sharing and automatic routing enabled. The captures use the installed release build. The status line shows default effort. There is no reasoning-effort picker.
+The film uses color terminal cells captured from Tropical in an 82 × 24 tmux pane. The frame title, progress strip and simulation label are presentation elements. Temporary paths and the session identifier were replaced for display. The project had two authorized fixture CLIs, context sharing and automatic routing enabled. The captures use the installed release build. The status line shows default effort. For the current effort picker, see the [terminal previews](permissions.md#terminal-previews).
 
 1. The task asks Codex for a Python clamp function. A temporary variant of the [tour fixture](../tests/provider.py) supplies the answer.
 2. The next prompt asks for three assertions. The fixture injects a weekly refusal. Tropical records the failure and switches to Claude. The receiving fixture checks for the earlier function in the conversation before replying.

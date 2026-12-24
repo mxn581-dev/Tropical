@@ -8,6 +8,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/setup", "Review project access and manual default"),
     ("/usage", "See quota and token reports"),
     ("/models", "Browse allowed models"),
+    ("/effort", "Choose reasoning effort for this session"),
     ("/status", "Show the current session or project"),
     ("/permissions", "Choose permissions · Shift-Tab cycles"),
     ("/plan", "Inspect without edits or commands"),
@@ -115,6 +116,38 @@ impl Screen {
             replace: None,
         });
         self.refresh()
+    }
+
+    pub fn effort_picker(&mut self) {
+        use tropical_core::Effort;
+        self.pick(
+            "Reasoning effort",
+            Effort::LEVELS
+                .into_iter()
+                .map(|level| {
+                    let description = match level {
+                        Effort::Default => "Use the provider default",
+                        Effort::Low => "Quick questions and small changes",
+                        Effort::Medium => "Everyday coding and review",
+                        Effort::High => "Complex changes and debugging",
+                        Effort::XHigh => "Extra reasoning for difficult problems",
+                        Effort::Max => "Highest shared request · model dependent",
+                    };
+                    (
+                        format!("{level:8}  {description}", level = level.to_string()),
+                        format!("/effort {}", level.key()),
+                    )
+                })
+                .collect(),
+        );
+        let picker = self.picker.as_mut().unwrap();
+        if let Some(index) = Effort::LEVELS
+            .iter()
+            .position(|level| *level == self.effort)
+        {
+            picker.index = index;
+            picker.items[index].current = true;
+        }
     }
 
     pub(super) fn commands(&self) -> Vec<(&'static str, &'static str)> {

@@ -20,7 +20,18 @@ pub fn open(p: &Project) -> Result<Store> {
     Store::open(&p.dir.join("sessions.sqlite"))
 }
 
+pub fn select_effort(p: &Project, id: Uuid, level: Effort) -> Result<()> {
+    let mut db = open(p)?;
+    let _lock = writer(p)?;
+    let mut state = db.get(Some(id))?;
+    if state.effort != level {
+        db.append(&mut state, E::EffortSelected(level))?;
+    }
+    Ok(())
+}
+
 pub struct Request {
+    pub effort: Option<Effort>,
     pub permission: Permission,
     pub id: Option<Uuid>,
     pub autonomous: Option<bool>,
@@ -222,7 +233,12 @@ pub async fn run(
     {
         db.append(&mut state, E::AutomationStarted { overnight })?;
     }
-    db.append(&mut state, E::Permissions(req.permission))?;
+    let effort = req.effort.filter(|level| *level != state.effort);
+    db.append_batch(
+        &mut state,
+        std::iter::once(E::Permissions(req.permission)).chain(effort.map(E::EffortSelected)),
+    )?;
+    report(state.id, &E::EffortSelected(state.effort));
     report(state.id, &E::Permissions(req.permission));
     if let Some(ref task) = req.message {
         ensure!(
@@ -403,6 +419,7 @@ async fn drive(
         let scratch = state.files.stage()?;
         let job = Job {
             exe: &exe,
+            effort: state.effort,
             cwd: scratch.path(),
             prompt: &prompt,
             unattended: auto.is_some(),
