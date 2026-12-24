@@ -1,0 +1,57 @@
+use crate::Provider;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Failure {
+    Quota,
+    Weekly,
+    RateLimit,
+    Auth,
+    Network,
+    Outage,
+    Context,
+    Invalid,
+    Denied,
+    Cancelled,
+    Crash,
+    Timeout,
+    Malformed,
+    Unknown,
+}
+impl Failure {
+    pub fn exhausted(self) -> bool {
+        matches!(self, Self::Quota | Self::Weekly)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Event {
+    SessionStarted,
+    UserMessage(String),
+    AssistantMessage(String),
+    ToolStarted(String),
+    ToolCompleted(String),
+    FileModified(String),
+    CommandExecuted(String),
+    PermissionRequested(String),
+    UsageUpdated { input: u64, output: u64 },
+    QuotaExhausted { kind: Failure, reset: Option<u64> },
+    ProviderUnavailable(Provider),
+    CheckpointCreated(String),
+    ProviderChanged(Provider),
+    Route(String),
+    NativeSession(String),
+    TaskCompleted,
+    TaskFailed(Failure),
+    SessionInterrupted,
+    Note { category: String, text: String },
+    Applied(String),
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Record {
+    pub id: Uuid,
+    pub session: Uuid,
+    pub task: Uuid,
+    pub run: Uuid,
+    pub at: u64,
+    pub event: Event,
+}
