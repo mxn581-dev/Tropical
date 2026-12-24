@@ -23,7 +23,13 @@ enum Action {
     Config,
     Version,
     Status,
-    Usage,
+    Usage {
+        #[arg(long)]
+        antigravity: bool,
+    },
+    Route {
+        value: String,
+    },
     Sessions,
     Run {
         #[arg(long)]
@@ -65,7 +71,7 @@ fn show(event: &Event) {
     match event {
         Event::AssistantMessage(s) => println!("{}", clean(s)),
         Event::CheckpointCreated(_) => println!("Checkpoint saved"),
-        other => println!("{other:?}"),
+        other => println!("{}", clean(&format!("{other:?}"))),
     }
 }
 async fn submit(p: &Project, request: Request) -> Result<()> {
@@ -83,7 +89,7 @@ async fn submit(p: &Project, request: Request) -> Result<()> {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let args = Cli::parse();
-    let p = Project::open()?;
+    let mut p = Project::open()?;
     match args.command {
         Some(Action::Version) => println!("Tropical {}", env!("CARGO_PKG_VERSION")),
         Some(Action::Init) => {
@@ -138,7 +144,20 @@ async fn main() -> Result<()> {
                 s.files.proposed.len()
             )
         }
-        Some(Action::Usage) => {
+        Some(Action::Route { value }) => {
+            p.prepare()?;
+            let _guard = writer(&p)?;
+            p.config.router.select(&value)?;
+            p.save(false)?;
+            println!(
+                "Routing {:?} · {:?}",
+                p.config.router.mode, p.config.router.priority
+            )
+        }
+        Some(Action::Usage { antigravity }) => {
+            if antigravity {
+                println!("{}", tropical_providers::antigravity_usage().await?);
+            }
             let db = open(&p)?;
             for provider in ALL {
                 println!(

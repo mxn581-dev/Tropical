@@ -55,12 +55,23 @@ fn choose(
     retry: bool,
 ) -> Result<Option<Provider>> {
     let c = &p.config;
-    let mut order = c.router.priority.clone();
+    let mut headroom = std::collections::BTreeMap::new();
+    for p in ALL {
+        if db.cooldown(p)?.is_some() {
+            headroom.insert(p, 0);
+        }
+    }
+    let mut order = c.router.order(&s.current, db.previous()?, &headroom);
     if let Some(one) = explicit {
         order = vec![one]
-    } else if c.router.mode == Mode::Manual {
-        order.truncate(1)
     }
+    db.append(
+        s,
+        E::Route(format!(
+            "order {order:?}, policy {:?}, explicit {explicit:?}, exhausted {headroom:?}",
+            c.router.mode
+        )),
+    )?;
     for candidate in order {
         let access = c.providers.get(&candidate);
         let reason = if seen.contains(&candidate) {
@@ -159,6 +170,10 @@ pub async fn run(
     let mut first = true;
     loop {
         ensure!(!*cancel.borrow(), "cancelled");
+        ensure!(
+            Project::open()?.render()? == p.render()?,
+            "project policy changed, stopping"
+        );
         verify(p, &state)?;
         let explicit = if first { req.provider } else { None };
         let Some(next) = choose(

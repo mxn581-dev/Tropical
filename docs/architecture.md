@@ -13,3 +13,5 @@ M4. SQLite WAL with full synchronization writes a new immutable event and the cu
 M5. A project lock serializes runs and approvals. A failed turn commits scratch edits and a checkpoint before another CLI sees any data. Both sides must allow handoff. Only confirmed quota failures may switch. Unknown outcomes require review. A separate single-file approval checks the content hash and starting bytes.
 
 M6. Antigravity consumes one user envelope and closes stdin. Qwen uses text stdin and stream-json output. Account quota retrieval is kept separate from local usage. Native authentication is untouched. Fixtures verify dispatch, not provider acceptance.
+
+M7. Scheduler ranks candidates separately from authorization. Manual pins, priority and auto preserve order, conserve defers the first, round-robin advances after the last recorded run, task matches keywords, quota-aware sorts known headroom before unknown then exhausted. Only confirmed exhaustion supplies local headroom today. Native agy usage is explicit and display-only.

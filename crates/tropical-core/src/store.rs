@@ -235,3 +235,10 @@ fn durable() {
     assert!(!db.get(None).unwrap().handoff().unwrap().contains("foobar"));
     assert_eq!(db.history(s.id).unwrap().len(), 1);
 }
+impl Store {
+    pub fn previous(&self) -> Result<Option<Provider>> {
+        use rusqlite::OptionalExtension;
+        let name:Option<String>=self.0.query_row("SELECT json_extract(record,'$.event.ProviderChanged') AS provider FROM history WHERE provider IS NOT NULL ORDER BY seq DESC LIMIT 1",[],|r|r.get(0)).optional()?;
+        Ok(name.and_then(|s| s.parse().ok()))
+    }
+}
