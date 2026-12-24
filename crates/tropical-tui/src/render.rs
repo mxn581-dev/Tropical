@@ -1,74 +1,309 @@
-use super::{Mood, Screen};
+use super::{Kind, Mood, Screen, coco, picker::Picker, theme::*};
 use ratatui::{
     Frame,
-    layout::{Constraint as C, Layout, Margin, Rect},
-    style::{Color, Style, Stylize},
-    text::{Line, Span},
+    layout::{Margin, Rect},
+    style::Stylize,
+    text::Line,
     widgets::{Block, Paragraph, Wrap},
 };
-use std::sync::LazyLock;
-const MINT: Color = Color::Rgb(104, 231, 184);
-const MANGO: Color = Color::Rgb(255, 182, 79);
-const CORAL: Color = Color::Rgb(255, 123, 117);
-const MUTED: Color = Color::Rgb(158, 170, 176);
-const PAPER: Color = Color::Rgb(230, 238, 235);
-const BG: Color = Color::Rgb(23, 28, 31);
-const PANEL: Color = Color::Rgb(32, 39, 43);
-fn color(c: Color) -> Color {
-    static MONO: LazyLock<bool> = LazyLock::new(|| {
-        std::env::var_os("NO_COLOR").is_some() || std::env::var("TERM").is_ok_and(|v| v == "dumb")
-    });
-    if *MONO { Color::Reset } else { c }
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
+
+fn band(r: Rect, y: u16, h: u16) -> Rect {
+    Rect::new(
+        r.x,
+        r.y + y.min(r.height),
+        r.width,
+        h.min(r.height.saturating_sub(y)),
+    )
 }
-fn span(s: impl Into<String>, c: Color) -> Span<'static> {
-    Span::styled(s.into(), Style::default().fg(color(c)))
+fn center(r: Rect, w: u16, h: u16) -> Rect {
+    Rect::new(
+        r.x + r.width.saturating_sub(w) / 2,
+        r.y + r.height.saturating_sub(h) / 2,
+        w.min(r.width),
+        h.min(r.height),
+    )
 }
-fn coco(m: Mood, small: bool) -> Vec<Line<'static>> {
-    let (mouth, tag) = match m {
-        Mood::Sleeping => (" - ", " zZ"),
-        Mood::Working => (" u ", " .."),
-        Mood::Thinking => (" o ", " ?"),
-        Mood::Switching => (" v ", " >>"),
-        Mood::Success => (" U ", " *"),
-        Mood::Error => (" ^ ", " !"),
-        Mood::Idle => (" u ", ""),
-    };
-    let mut lines = vec![];
-    let leaves = if small {
-        vec![r"    _\|/_", r"   / /|\ \"]
-    } else {
-        vec![
-            r"        __   __",
-            r"    _.-'  \ /  '-._",
-            r"  .'__  .-\Y/-.  __'.",
-            r"   / .-' / | \ '-. \",
-            r"  /_/   /_/ \_\   \_\",
-        ]
-    };
-    for l in leaves {
-        lines.push(Line::from(span(l, MINT)))
+fn fit(s: &str, w: u16) -> String {
+    if s.width() <= w as usize {
+        return s.into();
     }
-    let pad = if small { "   " } else { "       " };
-    lines.push(Line::from(vec![
-        span(format!("{pad}("), MANGO),
-        span("▰▰━▰▰", Color::Black).bg(color(MANGO)).bold(),
-        span(format!("){tag}"), MANGO),
-    ]));
-    lines.push(Line::from(span(format!("{pad} \\{mouth}/"), MANGO)));
-    if !small {
-        for trunk in [r"         / /", r"        | |", r"         \ \"] {
-            lines.push(Line::from(span(trunk, MANGO)))
+    let mut out = String::new();
+    let mut width = 1;
+    for g in s.graphemes(true) {
+        width += g.width();
+        if width > w as usize {
+            break;
         }
+        out.push_str(g);
     }
-    lines.push(Line::from(span(
-        if small {
-            " ~-.__|__.-~"
+    out.push('…');
+    out
+}
+fn pair(f: &mut Frame, r: Rect, left: impl Into<Line<'static>>, right: &str) {
+    let left = left.into();
+    let n = r.width.saturating_sub(left.width() as u16 + 2);
+    if n > 2 {
+        f.render_widget(Line::from(span(fit(right, n), MUTED)).right_aligned(), r);
+    }
+    f.render_widget(left, r);
+}
+const MARK: [&str; 5] = [
+    "█████ ████▄ ▄███▄ ████▄ █ ▄███▀ ▄███▄ █",
+    "  █   █   █ █   █ █   █ █ █     █   █ █",
+    "  █   ████▀ █   █ ████▀ █ █     █████ █",
+    "  █   █  █  █   █ █     █ █     █   █ █",
+    "  █   █  ▀█ ▀███▀ █     █ ▀███▄ █   █ ████",
+];
+fn hero(f: &mut Frame, r: Rect) {
+    let compact = r.height < 11 || r.width < 69;
+    if r.width < 54 || r.height < 5 {
+        f.render_widget(
+            Line::from(span("T R O P I C A L", MINT).bold()).centered(),
+            band(r, r.height / 2, 1),
+        );
+        return;
+    }
+    let zone = center(r, if compact { 54 } else { 69 }, r.height);
+    let art = coco::art(coco::SELECTED, compact);
+    f.render_widget(Paragraph::new(art), zone);
+    let x = if compact { 12 } else { 27 };
+    let mark = Rect::new(zone.x + x, zone.y, zone.width - x, zone.height);
+    let y = if compact { 0 } else { 2 };
+    for (i, line) in MARK.iter().enumerate() {
+        f.render_widget(Line::from(span(*line, MINT)), band(mark, y + i as u16, 1));
+    }
+    f.render_widget(
+        Line::from(span("Welcome. What shall we build?", PAPER)),
+        band(mark, y + 6, 1),
+    );
+}
+
+fn editor(f: &mut Frame, r: Rect, u: &Screen) {
+    f.render_widget(Block::new().bg(color(PANEL)), r);
+    let inner = r.inner(Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    f.render_widget(Line::from(span("❯", MINT).bold()), inner);
+    let field = Rect::new(
+        inner.x + 3,
+        inner.y,
+        inner.width.saturating_sub(3),
+        inner.height,
+    );
+    let (left, right) = u.input.split_at(u.cursor);
+    let mut text = format!("{left}▏{right}");
+    if u.input.is_empty() {
+        text.push_str(if u.session {
+            "Continue the conversation…"
         } else {
-            "    ~-.____|____.-~"
+            "Ask a question or describe a task…"
+        });
+    }
+    let top = rows(&format!("{left}▏"), field.width).saturating_sub(field.height);
+    f.render_widget(
+        Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .scroll((top, 0))
+            .fg(color(if u.input.is_empty() { MUTED } else { PAPER })),
+        field,
+    )
+}
+fn rows(s: &str, w: u16) -> u16 {
+    Paragraph::new(s).wrap(Wrap { trim: false }).line_count(w) as u16
+}
+fn palette(f: &mut Frame, r: Rect, u: &Screen) {
+    let items = u.commands();
+    let n = items.len().min(7).min(r.height.saturating_sub(1) as usize);
+    let top = r.height.saturating_sub(n as u16 + 1);
+    let start = (u.command_index + 1).saturating_sub(n);
+    for (i, (cmd, desc)) in items.into_iter().enumerate().skip(start).take(n) {
+        let active = i == u.command_index;
+        let row = band(r, top + (i - start) as u16, 1);
+        if active {
+            f.render_widget(Block::new().bg(color(PANEL)), row);
+        }
+        f.render_widget(
+            Line::from(vec![
+                span(if active { "  ›  " } else { "     " }, MINT),
+                span(format!("{cmd:16}"), if active { MINT } else { PAPER }).bold(),
+                span(desc, MUTED),
+            ]),
+            row,
+        );
+    }
+}
+fn overlay(f: &mut Frame, r: Rect, p: &Picker) {
+    let items = p.matches();
+    let providers = p.providers;
+    let height = if providers {
+        (items.len() as u16).clamp(4, 7) * 3 + 8
+    } else {
+        (items.len() as u16).clamp(5, 12) + 6
+    };
+    let r = center(r, 74, height);
+    f.render_widget(Block::new().bg(color(PANEL)), r);
+    let r = r.inner(Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    pair(
+        f,
+        band(r, 0, 1),
+        span(p.title, MINT).bold(),
+        if providers {
+            "F5  sign-ins & quota"
+        } else {
+            "Esc  close"
         },
-        MINT,
-    )));
-    lines
+    );
+    let mut y = 1;
+    if p.setup {
+        f.render_widget(
+            Line::from(span(
+                "Choose a subscription for this project. API keys are blocked.",
+                MUTED,
+            )),
+            band(r, y, 1),
+        );
+        y += 1;
+    }
+    let hint = if p.query.is_empty() {
+        "Search"
+    } else {
+        &p.query
+    };
+    f.render_widget(
+        Line::from(vec![
+            span("⌕  ", MINT),
+            span(hint, if p.query.is_empty() { MUTED } else { PAPER }),
+            span("▏", MINT),
+        ]),
+        band(r, y + 1, 1),
+    );
+    y += 3;
+    let stride = if providers { 3 } else { 1 };
+    let n = r.height.saturating_sub(y + 1) / stride;
+    if items.is_empty() {
+        f.render_widget(
+            Line::from(span(
+                if p.query.is_empty() {
+                    "No saved conversations yet"
+                } else {
+                    "No matches"
+                },
+                MUTED,
+            )),
+            band(r, y, 1),
+        )
+    }
+    let start = (p.index + 1).saturating_sub(n as usize);
+    let mut last = "";
+    for (i, item) in items.iter().enumerate().skip(start).take(n as usize) {
+        let selected = i == p.index;
+        let row = band(r, y, 1);
+        let mut line = vec![span(if selected { "› " } else { "  " }, MINT).bold()];
+        if providers {
+            let name = if last == item.group { "" } else { &item.group };
+            last = &item.group;
+            line.push(span(format!("{name:14}"), if selected { MINT } else { PAPER }).bold());
+        }
+        let label = fit(
+            &item.label,
+            r.width.saturating_sub(if providers { 19 } else { 2 }),
+        );
+        line.push(span(
+            label,
+            if selected {
+                MINT
+            } else if item.blocked {
+                MUTED
+            } else {
+                PAPER
+            },
+        ));
+        if item.current {
+            line.push(span("  ✓", MINT));
+        }
+        f.render_widget(Line::from(line), row);
+        if providers {
+            let detail = if item.detail.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "{}  ·  ",
+                    fit(
+                        &item.detail,
+                        r.width.saturating_sub(item.status.width() as u16 + 7)
+                    )
+                )
+            };
+            let tint = if item.blocked {
+                CORAL
+            } else if item.status == "Ready" {
+                GREEN
+            } else {
+                MANGO
+            };
+            f.render_widget(
+                Line::from(vec![
+                    span(format!("  {detail}"), MUTED),
+                    span(&item.status, tint),
+                ]),
+                band(r, y + 1, 1),
+            );
+        }
+        y += stride;
+    }
+    f.render_widget(
+        Line::from(span("↑↓  move    Enter  select    Esc  close", MUTED)),
+        band(r, r.height.saturating_sub(1), 1),
+    );
+}
+pub(super) fn confirmation_fits(area: Rect, body: &str) -> bool {
+    if area.width < 44 || area.height < 12 {
+        return false;
+    }
+    rows(body, area.width.saturating_sub(8).min(68)) + 4 <= area.height.saturating_sub(4).min(18)
+}
+fn confirm(f: &mut Frame, area: Rect, body: &str) {
+    if !confirmation_fits(f.area(), body) {
+        f.render_widget(
+            Line::from(span("Enlarge to review · Esc cancel", MANGO)),
+            area,
+        );
+        return;
+    }
+    let r = center(area, 72, 20);
+    f.render_widget(Block::new().bg(color(PANEL)), r);
+    let r = r.inner(Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    let size = rows(body, r.width);
+    let extra = r.height.saturating_sub(size + 3);
+    let mut y = 0;
+    if extra >= 5 {
+        f.render_widget(Paragraph::new(coco::art(coco::SELECTED, true)), r);
+        y = 2;
+    }
+    let mut title = band(r, y, 1);
+    if y > 0 {
+        title.x += 13;
+        title.width -= 13;
+    }
+    f.render_widget(Line::from(span("Project permission", MINT).bold()), title);
+    y = if y > 0 { 6 } else { 2 };
+    f.render_widget(
+        Paragraph::new(body).wrap(Wrap { trim: false }),
+        band(r, y, size),
+    );
+    f.render_widget(
+        Line::from(span("Y  confirm and save     Esc  cancel", MANGO).bold()),
+        band(r, r.height.saturating_sub(1), 1),
+    );
 }
 fn markdown(line: &str, code: &mut bool) -> Line<'static> {
     if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
@@ -140,186 +375,193 @@ fn markdown(line: &str, code: &mut bool) -> Line<'static> {
     }
     Line::from(spans)
 }
-fn panel(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>) {
-    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), r)
-}
-fn scroll(f: &mut Frame, r: Rect, p: Paragraph, offset: usize) {
-    let p = p.wrap(Wrap { trim: false });
-    let top = p
-        .line_count(r.width)
-        .saturating_sub(r.height as usize + offset);
-    f.render_widget(p.scroll((top.min(65535) as u16, 0)), r)
+fn conversation(f: &mut Frame, r: Rect, u: &Screen) {
+    pair(
+        f,
+        band(r, 0, 1),
+        Line::from(vec![
+            span("Tropical", MINT).bold(),
+            span("    ", PAPER),
+            span(fit(&u.active, r.width.saturating_sub(14)), PAPER),
+        ]),
+        &u.cwd,
+    );
+    let body = band(r, 2, r.height.saturating_sub(2));
+    let mut visible = u
+        .lines
+        .iter()
+        .rev()
+        .filter(|(kind, _)| *kind != Kind::Tool || u.tools);
+    let tail = visible
+        .by_ref()
+        .take(u.offset.saturating_add(body.height as usize + 2))
+        .collect::<Vec<_>>();
+    let mut code = visible
+        .filter(|(k, s)| {
+            matches!(k, Kind::Reply | Kind::Text)
+                && (s.trim_start().starts_with("```") || s.trim_start().starts_with("~~~"))
+        })
+        .count()
+        % 2
+        == 1;
+    let mut lines = vec![];
+    for (kind, text) in tail.into_iter().rev() {
+        let line = match kind {
+            Kind::User => {
+                code = false;
+                Line::from(vec![
+                    span("▌ ", MINT),
+                    span(format!("{text} "), MINT).bold().bg(color(PANEL)),
+                ])
+            }
+            Kind::Info => Line::from(span(format!("  ◇  {text}"), MANGO)),
+            Kind::Tool => Line::from(span(format!("     {text}"), MUTED)),
+            _ => markdown(text, &mut code),
+        };
+        lines.push(line)
+    }
+    let preview = tropical_core::clean(&u.preview);
+    if !preview.is_empty() {
+        lines.push(Line::default());
+        lines.extend(preview.lines().map(|l| markdown(l, &mut code)));
+    }
+    let para = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let top = para
+        .line_count(body.width)
+        .saturating_sub(body.height as usize + u.offset);
+    f.render_widget(para.scroll((top.min(65535) as u16, 0)), body);
 }
 pub fn draw(f: &mut Frame, u: &Screen) {
     let area = f.area();
     f.render_widget(Block::new().bg(color(BG)).fg(color(PAPER)), area);
     if area.width < 28 || area.height < 10 {
-        panel(f, area, vec![Line::from("Tropical · enlarge terminal")]);
+        f.render_widget(Line::from("Tropical · enlarge terminal"), area);
         return;
     }
     let area = area.inner(Margin {
         horizontal: 2,
         vertical: 1,
     });
-    let before = format!("> {}▏", &u.input[..u.cursor]);
-    let editor = format!("{before}{}", &u.input[u.cursor..]);
-    let width = area.width.saturating_sub(2);
-    let rows = |text: &str| {
-        Paragraph::new(text)
-            .wrap(Wrap { trim: false })
-            .line_count(width)
+    if let Some(body) = &u.confirmation {
+        confirm(f, area, body);
+        return;
+    }
+    if let Some(p) = &u.picker {
+        overlay(f, area, p);
+        return;
+    }
+    let welcome = !u.session && u.lines.is_empty() && u.preview.is_empty();
+    let w = area.width.min(if welcome { 82 } else { 92 });
+    let edit = rows(&format!("{}▏", u.input), w - 7)
+        .clamp(1, 5)
+        .min(area.height.saturating_sub(7))
+        + 2;
+    let recent = u.recent.len() as u16;
+    let extra = if recent == 0 { 0 } else { recent + 2 };
+    let hero_h = if area.height >= 11 + edit + 5 + extra && w >= 69 {
+        11
+    } else {
+        7
     };
-    let input_rows = (rows(&editor) as u16 + 2)
-        .min(7)
-        .min(area.height.saturating_sub(5));
-    let [head, body, bar, input, footer] = Layout::vertical([
-        C::Length(2),
-        C::Min(1),
-        C::Length(1),
-        C::Length(input_rows),
-        C::Length(1),
-    ])
-    .areas(area);
-    let accent = match u.mood {
-        Mood::Error => CORAL,
-        Mood::Idle | Mood::Success => MINT,
-        _ => MANGO,
+    let h = if welcome {
+        hero_h + edit + 5 + extra
+    } else {
+        area.height
     };
-    f.render_widget(
-        Line::from(vec![
-            span("T R O P I C A L", MINT).bold(),
-            span("   /   ", MUTED),
-            span(&u.route, MANGO),
-            span(format!("   {}   ", u.active), PAPER),
-            span(format!("{:?}", u.mood), accent),
-        ]),
-        head,
+    let r = center(area, w, h);
+    let prompt = if welcome {
+        (hero_h + 1).min(r.height.saturating_sub(edit + 3))
+    } else {
+        r.height.saturating_sub(edit + 1)
+    };
+    let commands = !u.commands().is_empty();
+    if welcome {
+        if commands {
+            palette(f, band(r, 0, prompt), u)
+        } else {
+            hero(f, band(r, 0, prompt.saturating_sub(1)))
+        }
+    } else {
+        conversation(f, band(r, 0, prompt.saturating_sub(1)), u);
+        if commands {
+            let pop = band(r, prompt.saturating_sub(9), 9);
+            f.render_widget(ratatui::widgets::Clear, pop);
+            f.render_widget(Block::new().bg(color(BG)), pop);
+            palette(f, pop, u)
+        }
+    }
+    editor(f, band(r, prompt, edit), u);
+    let y = prompt + edit;
+    let busy = matches!(
+        u.mood,
+        Mood::Thinking | Mood::Working | Mood::Switching | Mood::Tool
     );
-    if let Some(picker) = &u.picker {
-        let items = picker.matches();
-        let [title, options] = Layout::vertical([C::Length(2), C::Min(1)]).areas(body);
-        let n = options.height as usize;
-        let start = (picker.index + 1).saturating_sub(n);
-        f.render_widget(
-            Line::from(vec![
-                span(picker.title, MINT).bold(),
-                span(
-                    format!("    / {}▏   {} matches", picker.query, items.len()),
-                    MUTED,
-                ),
-            ]),
-            title,
+    let keys = if u.active == "Checking sign-ins…" {
+        ""
+    } else if commands {
+        "↑↓ move    Tab complete    Enter run    Esc close"
+    } else if busy {
+        "Esc cancel    Ctrl-T tools"
+    } else if welcome {
+        "Ctrl-P  models     Ctrl-R  sessions     /help"
+    } else {
+        "Ctrl-P models    Ctrl-T tools    /help"
+    };
+    if welcome {
+        pair(
+            f,
+            band(r, y, 1),
+            span(format!("  {}", fit(&u.active, w / 2)), MINT),
+            &u.cwd,
         );
-        for (row, (name, _)) in items.into_iter().skip(start).take(n).enumerate() {
-            let selected = start + row == picker.index;
-            let content = if selected {
-                Line::from(span(format!(" ›  {name}"), MANGO).bold()).bg(color(PANEL))
-            } else {
-                Line::from(span(format!("    {name}"), PAPER))
-            };
+        if extra > 0 {
             f.render_widget(
-                content,
-                Rect::new(options.x, options.y + row as u16, options.width, 1),
+                Line::from(span("  Recent", MUTED).bold()),
+                band(r, y + 2, 1),
+            );
+            for (i, entry) in u.recent.iter().enumerate() {
+                let (status, name) = entry.split_once(' ').unwrap_or(("", entry));
+                pair(
+                    f,
+                    band(r, y + 3 + i as u16, 1),
+                    span(
+                        format!("  {}", fit(name.trim(), w.saturating_sub(16))),
+                        PAPER,
+                    ),
+                    status,
+                );
+            }
+        }
+        let note = if u.notice.is_empty() { keys } else { &u.notice };
+        if !u.notice.is_empty() && r.height > y + 2 {
+            f.render_widget(
+                Line::from(span(keys, MUTED)).centered(),
+                band(r, r.height - 1, 1),
             );
         }
-    } else if u.lines.is_empty() && u.preview.is_empty() {
-        let small = body.width < 70 || body.height < 13;
-        let [a, b] =
-            Layout::horizontal([C::Length(if small { 15 } else { 27 }), C::Min(8)]).areas(body);
-        panel(f, a, coco(u.mood, small));
-        let mut lines = vec![
-            Line::from(span("WORKSPACE", MINT).bold()),
-            Line::from(span(&u.cwd, PAPER)),
-            Line::default(),
-            Line::from(span("PROVIDERS", MINT).bold()),
-            Line::from(span(&u.providers, PAPER)),
-            Line::from(span(format!("Codex · {}", u.balance), MUTED)),
-            Line::default(),
-            Line::from(span("RECENT SESSIONS", MINT).bold()),
-        ];
-        for recent in u.recent.iter().take(4) {
-            let compact = recent
-                .split_once("  ")
-                .filter(|(id, _)| id.len() == 36)
-                .map(|(id, summary)| format!("{}  {summary}", &id[..8]))
-                .unwrap_or_else(|| recent.clone());
-            lines.push(Line::from(span(compact, PAPER)))
-        }
-        if u.recent.is_empty() {
-            lines.push(Line::from(span(
-                "No sessions yet. Type /help to begin.",
-                MUTED,
-            )))
-        }
-        panel(f, b, lines);
+        f.render_widget(
+            Line::from(span(note, if u.notice.is_empty() { MUTED } else { MANGO })).centered(),
+            band(r, r.height - 1 - u16::from(!u.notice.is_empty()), 1),
+        );
     } else {
-        // Work backwards from the visible tail. Reparse only enough history to
-        // cover the viewport and scroll offset. Account for earlier open fences.
-        let mut visible = u.lines.iter().rev().filter(|(tool, _)| !*tool || u.tools);
-        let tail = visible
-            .by_ref()
-            .take(u.offset.saturating_add(body.height as usize + 2))
-            .collect::<Vec<_>>();
-        let mut code = visible
-            .filter(|(_, s)| s.trim_start().starts_with("```") || s.trim_start().starts_with("~~~"))
-            .count()
-            % 2
-            == 1;
-        let mut lines = tail
-            .into_iter()
-            .rev()
-            .map(|(_, text)| markdown(text, &mut code))
-            .collect::<Vec<_>>();
-        let preview = tropical_core::clean(&u.preview);
-        lines.extend(preview.lines().map(|line| markdown(line, &mut code)));
-        let body = if body.width > 96 && body.height > 8 {
-            let [a, b] = Layout::horizontal([C::Length(15), C::Min(20)]).areas(body);
-            panel(f, a, coco(u.mood, true));
-            b
-        } else {
-            body
+        let (label, tint) = match u.mood {
+            Mood::Tool => ("Working…", MANGO),
+            Mood::Thinking => ("Thinking…", MANGO),
+            Mood::Working => ("Writing…", MANGO),
+            Mood::Switching => ("Switching…", MANGO),
+            Mood::Error => (&*u.notice, CORAL),
+            _ if u.offset > 0 => ("Scrolled · Ctrl-End to follow", BLUE),
+            _ if u.tools => ("Tools expanded", MANGO),
+            _ if !u.notice.is_empty() => (&*u.notice, MINT),
+            _ => (&*u.usage, MUTED),
         };
-        scroll(f, body, Paragraph::new(lines), u.offset);
+        let hints = if label.width() + keys.width() + 3 > w as usize {
+            ""
+        } else {
+            keys
+        };
+        pair(f, band(r, y, 1), span(fit(label, w), tint), hints);
     }
-    f.render_widget(
-        Line::from(vec![
-            span(&u.usage, MUTED),
-            span(
-                if u.tools {
-                    "   tools shown"
-                } else {
-                    "   tools folded"
-                },
-                MUTED,
-            ),
-        ]),
-        bar,
-    );
-    f.render_widget(Block::new().bg(color(PANEL)), input);
-    let inner = input.inner(Margin {
-        horizontal: 1,
-        vertical: 1,
-    });
-    let top = rows(&before).saturating_sub(inner.height as usize);
-    let (hint, tint) = if u.input.is_empty() {
-        ("> Ask a question or type /help", MUTED)
-    } else {
-        (editor.as_str(), MINT)
-    };
-    f.render_widget(
-        Paragraph::new(hint)
-            .wrap(Wrap { trim: false })
-            .scroll((top as u16, 0))
-            .style(Style::default().fg(color(tint))),
-        inner,
-    );
-    f.render_widget(
-        Line::from(span(
-            if u.picker.is_some() {"Type to filter   ↑ ↓ move   Enter select   Esc close"} else if matches!(u.mood,Mood::Thinking|Mood::Working|Mood::Switching) {"Esc cancel   PgUp/Dn scroll   Ctrl-T tools   Ctrl-End follow"} else {"Enter send   Tab complete   Ctrl-P models   Ctrl-R sessions   Ctrl-J newline   /help"},
-            MUTED,
-        )),
-        footer,
-    );
 }
 #[test]
 fn resize() {
@@ -331,114 +573,75 @@ fn resize() {
     }
 }
 
-#[cfg(test)]
-mod previews {
-    use super::*;
+#[test]
+fn burst_rendering() {
     use ratatui::{Terminal, backend::TestBackend};
     use std::time::Instant;
-
-    fn capture(doc: &mut String, title: &str, u: &Screen) {
-        let mut term = Terminal::new(TestBackend::new(104, 24)).unwrap();
-        term.draw(|f| draw(f, u)).unwrap();
-        let buffer = term.backend().buffer();
-        doc.push_str(&format!("\n## {title}\n\n```text\n"));
-        for row in buffer.content.chunks(104) {
-            let line: String = row.iter().map(|cell| cell.symbol()).collect();
-            doc.push_str(line.trim_end());
-            doc.push('\n');
+    let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
+    let mut u = Screen::default();
+    let start = Instant::now();
+    for i in 0..10000 {
+        u.stream("delta ");
+        u.say(format!("**event** {i}"));
+        if i % 100 == 99 {
+            term.draw(|f| draw(f, &u)).unwrap();
         }
-        doc.push_str("```\n");
     }
+    println!(
+        "10k messages + 10k deltas, 100 frames in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(u.lines.len(), 3000);
+    assert!(u.preview.len() <= 16384);
+    u.preview.clear();
+    term.draw(|f| draw(f, &u)).unwrap();
+    let frame: String = term
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect();
+    assert!(frame.contains("9999"));
+}
 
-    #[test]
-    fn snapshots() {
-        let mut doc = String::from(
-            "# Tropical 0.3 terminal previews\n\nRatatui TestBackend at 104 × 24 with synthetic sessions. Plain text omits terminal colors. Regenerate with `UPDATE_TROPICAL_SNAPSHOTS=1 cargo test -p tropical-tui snapshots`.\n",
-        );
-        let mut u = Screen {
-            cwd: "~/work/helpers".into(),
-            route: "Auto".into(),
-            active: "no active provider".into(),
-            providers: "claude enabled  codex enabled  antigravity off  qwen enabled".into(),
-            balance: "balance unknown".into(),
-            usage: "Local session  /  /help".into(),
+#[test]
+fn welcome_and_permission_limits() {
+    use ratatui::{Terminal, backend::TestBackend};
+    for (w, h) in [(80, 24), (100, 30), (120, 40), (160, 50)] {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let mut screen = Screen {
+            active: "codex · Native default".into(),
+            cwd: "/work/🌴".into(),
             recent: vec![
-                "0d96d4ac  complete    Check the bounds".into(),
-                "17c12256  waiting     Implement double(n)".into(),
+                "complete   Query".into(),
+                "complete   Review".into(),
+                "complete   Tests".into(),
             ],
             ..Default::default()
         };
-        capture(&mut doc, "Workspace", &u);
-        u.pick(
-            "Provider and model",
-            [
-                "claude        ·  enabled    ·  native default",
-                "codex         ·  enabled    ·  native default",
-                "codex         ·  enabled    ·  example-model",
-                "antigravity   ·  off        ·  native default",
-                "qwen          ·  cooldown   ·  native default",
-            ]
-            .map(|s| (s.into(), String::new()))
-            .to_vec(),
-        );
-        u.picker.as_mut().unwrap().index = 2;
-        capture(&mut doc, "Provider and model", &u);
-        u.pick(
-            "Session history",
-            u.recent
-                .iter()
-                .map(|line| (line.clone(), String::new()))
-                .collect(),
-        );
-        capture(&mut doc, "Session history", &u);
-        u.picker = None;
-        u.active = "claude".into();
-        u.mood = Mood::Working;
-        u.usage = "Token counts unknown".into();
-        u.say("> Explain how to clamp a value\n@ provider · claude");
-        u.stream("## Bounds\nStart with a **lower bound** and apply `min` last.\n```python\ndef clamp(x, low, high):\n    return min(high, max(low, x))\n```");
-        capture(&mut doc, "Active generation", &u);
-        u.clear();
-        u.preview.clear();
-        u.active = "qwen · qwen4-max".into();
-        u.mood = Mood::Switching;
-        u.usage = "Tokens 0 in · 0 out".into();
-        u.say("> Implement double(n)\n@ provider · qwen\n! Weekly limit · reset unknown · provider on cooldown\n@ Checkpoint saved");
-        capture(&mut doc, "Automatic failover", &u);
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/terminal.md");
-        if std::env::var_os("UPDATE_TROPICAL_SNAPSHOTS").is_some() {
-            std::fs::write(&path, &doc).unwrap();
-        }
-        assert_eq!(doc, std::fs::read_to_string(path).unwrap());
-    }
-
-    #[test]
-    fn burst_rendering() {
-        let mut term = Terminal::new(TestBackend::new(110, 30)).unwrap();
-        let mut u = Screen::default();
-        let start = Instant::now();
-        for i in 0..10000 {
-            u.stream("delta ");
-            u.say(format!("**event** {i}"));
-            if i % 100 == 99 {
-                term.draw(|f| draw(f, &u)).unwrap();
-            }
-        }
-        println!(
-            "10k messages + 10k deltas, 100 frames in {:?}",
-            start.elapsed()
-        );
-        assert_eq!(u.lines.len(), 3000);
-        assert!(u.preview.len() <= 16384);
-        u.preview.clear();
-        term.draw(|f| draw(f, &u)).unwrap();
-        let frame: String = term
+        term.draw(|f| draw(f, &screen)).unwrap();
+        let text = term
             .backend()
             .buffer()
             .content
             .iter()
-            .map(|c| c.symbol())
-            .collect();
-        assert!(frame.contains("9999"));
+            .map(|s| s.symbol())
+            .collect::<String>();
+        for word in [
+            "Welcome.",
+            "Native default",
+            "Query",
+            "Review",
+            "Tests",
+            "/help",
+        ] {
+            assert!(text.contains(word), "{word} at {w}");
+        }
+        screen.confirm("a long permission ".repeat(100));
+        assert!(!confirmation_fits(
+            Rect::new(0, 0, w, h),
+            screen.confirmation.as_ref().unwrap()
+        ));
     }
 }

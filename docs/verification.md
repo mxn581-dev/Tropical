@@ -1,4 +1,8 @@
-# Tropical 0.3.0 verification
+# Tropical terminal redesign verification
+
+The [terminal gallery and acceptance report](terminal.md) cover the installed redesign, including its live two-provider check and separate fixture tests. The following measurements and test counts describe earlier builds.
+
+# Earlier Tropical 0.3.0 verification
 
 23 December 2026 Pacific time, Linux x86-64 under WSL, stable Rust 1.100.1. [Live evidence](field-check.md) and the [capability matrix](provider-capabilities.md) separate native account and inference observations from the simulations below.
 
@@ -51,7 +55,7 @@ The richer projection coincided with 7.4% lower sustained write throughput, 58% 
 
 I compared documented interaction patterns from [OpenCode](https://opencode.ai/docs/tui/), [Claude Code](https://code.claude.com/docs/en/interactive-mode) and [Pi](https://pi.dev/docs/latest/keybindings) with Tropical's editor, session flow, activity feedback and recovery. Version 0.2 required typing provider names and copying session IDs, used Up/Down only for history, and re-rendered the entire visible transcript on each preview. Version 0.3 adds filterable pickers, path and command completion, vertical editing, session prompt recall, explicit OSC 52 copy, mouse scrolling and smaller redraws. The charcoal background, mint headings and palm, mango selection and coral warnings remain consistent. The failover view shows the unknown reset and checkpoint during routing.
 
-[Five reproducible previews](terminal.md) use the actual renderer and synthetic state. The PTY test covers switching, paste, streaming, reopening, picker navigation, completion and note entry. The test backend exercises narrow and wide sizes. A release burst of 10,000 messages plus 10,000 deltas across 100 frames took 298 ms on the in-memory backend. This excludes terminal transport, SQLite and inference. Mouse events, clipboard delivery and subjective flicker were not measured on a physical terminal. Clipboard support depends on the terminal and multiplexer. Mouse capture may require Shift for host selection. Highlighting is heuristic, edits are Unicode code-point based, tool folding is global and Codex/Qwen refresh by message. Explicit native reports can briefly block terminal input.
+The earlier renderer had five synthetic previews. See the [current PTY captures](terminal.md). The PTY test covers switching, paste, streaming, reopening, picker navigation, completion and note entry. The test backend exercises narrow and wide sizes. A release burst of 10,000 messages plus 10,000 deltas across 100 frames took 298 ms on the in-memory backend. This excludes terminal transport, SQLite and inference. Mouse events, clipboard delivery and subjective flicker were not measured on a physical terminal. Clipboard support depends on the terminal and multiplexer. Mouse capture may require Shift for host selection. Highlighting is heuristic, edits are Unicode code-point based, tool folding is global and Codex/Qwen refresh by message. Explicit native reports can briefly block terminal input.
 
 ## Reproduce without inference
 

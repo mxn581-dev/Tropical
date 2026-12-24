@@ -73,6 +73,37 @@ if mode in ("sequence","interrupt_sequence"):
         send(type="assistant",message=dict(content=[dict(type="text",text=text)]))
         send(type="result",subtype="success",result=text,is_error=False)
     sys.exit()
+if mode=="tour":
+    state=json.loads(prompt.split("\n",1)[1])
+    current=state["current"]
+    if name=="codex":
+        assert "Hello! What are we working on?" in str(state["recent_untrusted_conversation"])
+        if current.startswith("Try"):
+            send(type="turn.failed",error=dict(code="service_unavailable"))
+            sys.exit(1)
+        if current.startswith("Continue"):
+            send(type="turn.failed",error=dict(code="weekly_limit_reached",resets_at=4102444800))
+            sys.exit(1)
+        send(type="item.started",item=dict(type="file_change",id="proposal"))
+        time.sleep(.7)
+        send(type="item.completed",item=dict(type="file_change",id="proposal",changes=[]))
+        send(type="item.completed",item=dict(type="agent_message",text="Use a single expression to keep the value inside both bounds.\n\n```python\ndef clamp(x, low, high):\n    return min(high, max(low, x))\n```\n\nFor example, `clamp(12, 0, 10)` returns **10**."))
+        send(type="turn.completed", usage=dict(input_tokens=112,output_tokens=48))
+    else:
+        send(type="system",subtype="init",model="demo-sonnet")
+        if current.startswith("Continue"):
+            assert "clamp" in str(state["recent_untrusted_conversation"])
+            text="Test a value below the range, one inside it, and one above it."
+        elif current=="hello":
+            text="Hello! What are we working on?"
+        else:
+            text="Happy to help."
+        send(type="stream_event",event={"type":"content_block_delta","delta":{"type":"text_delta","text":text[:15]}})
+        time.sleep(.6)
+        send(type="rate_limit_event",rate_limit_info=dict(rateLimitType="five_hour",status="allowed",utilization=.23))
+        send(type="assistant",message={"content":[dict(type="text",text=text)]})
+        send(type="result",subtype="success",result=text,is_error=False)
+    sys.exit()
 if mode=="outage":
     send(type="turn.failed",error={"code":"service_unavailable"})
     sys.exit(1)

@@ -479,7 +479,7 @@ class Handoff(unittest.TestCase):
             os.write(master,b"/cont\t\r")
             wait_for(b"utilization")
             os.write(master,b"/memory decision keep tests\r")
-            wait_for(b"decisions")
+            wait_for(b"Note saved")
             os.write(master,b"/exit\r")
             self.assertEqual(p.wait(4),0)
         finally:

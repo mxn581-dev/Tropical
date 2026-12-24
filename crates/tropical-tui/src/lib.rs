@@ -1,7 +1,10 @@
+pub mod coco;
 mod picker;
 mod render;
+mod theme;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode as Key, KeyEventKind, KeyModifiers as Mod};
+pub use picker::{COMMANDS, Choice};
 use ratatui::DefaultTerminal;
 use std::time::Duration;
 use tropical_core::clean;
@@ -14,7 +17,15 @@ pub enum Mood {
     Switching,
     Success,
     Error,
-    Sleeping,
+    Tool,
+}
+#[derive(PartialEq, Clone, Copy)]
+enum Kind {
+    User,
+    Reply,
+    Tool,
+    Info,
+    Text,
 }
 #[derive(Default)]
 pub struct Screen {
@@ -23,12 +34,16 @@ pub struct Screen {
     pub model: Option<String>,
     pub cwd: String,
     pub route: String,
-    pub providers: String,
+    pub notice: String,
+    confirmation: Option<String>,
+    command_index: usize,
+    pub last_provider: Option<tropical_core::Provider>,
+    pub session: bool,
     pub active: String,
     pub usage: String,
-    pub balance: String,
+
     pub recent: Vec<String>,
-    pub lines: Vec<(bool, String)>,
+    lines: Vec<(Kind, String)>,
     pub mood: Mood,
     pub preview: String,
     pub last_answer: String,
@@ -43,6 +58,9 @@ pub struct Screen {
 }
 pub enum Action {
     Submit(String),
+    Setup(String),
+    Confirm,
+    Refresh(bool),
     Exit,
     Cancel,
     Tick,
@@ -68,11 +86,15 @@ impl Terminal {
         );
         term
     }
-    pub fn read(&mut self, u: &mut Screen, busy: bool) -> Result<Action> {
+    pub fn paint(&mut self, u: &mut Screen) -> Result<()> {
         if u.dirty {
             self.0.draw(|frame| render::draw(frame, u))?;
             u.dirty = false
         }
+        Ok(())
+    }
+    pub fn read(&mut self, u: &mut Screen, busy: bool) -> Result<Action> {
+        self.paint(u)?;
         if !event::poll(Duration::from_millis(if busy { 20 } else { 1000 }))? {
             return Ok(Action::Tick);
         }
@@ -86,7 +108,8 @@ impl Terminal {
                 }
                 u.refresh();
             }
-            Event::Paste(s) if u.picker.is_none() => {
+            Event::Paste(s) if u.picker.is_none() && u.confirmation.is_none() => {
+                u.command_index = 0;
                 u.insert(&clean(&s.replace("\r\n", "\n").replace('\r', "\n")));
                 u.dirty = true;
             }
@@ -94,12 +117,66 @@ impl Terminal {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 u.dirty = true;
                 let ctrl = k.modifiers.contains(Mod::CONTROL);
+                if u.confirmation.is_some() {
+                    match k.code {
+                        Key::Char('y' | 'Y')
+                            if !ctrl
+                                && render::confirmation_fits(
+                                    (ratatui::layout::Position::default(), self.0.size()?).into(),
+                                    u.confirmation.as_ref().unwrap(),
+                                ) =>
+                        {
+                            u.confirmation = None;
+                            return Ok(Action::Confirm);
+                        }
+                        Key::Esc | Key::Char('n' | 'N' | 'c') => u.confirmation = None,
+                        _ => (),
+                    }
+                    return Ok(Action::Tick);
+                }
                 if u.picker.is_some() {
+                    if ctrl
+                        && k.code == Key::Char('c')
+                        && u.picker.as_ref().is_some_and(|p| p.setup)
+                    {
+                        return Ok(Action::Exit);
+                    }
+                    if ctrl && k.code == Key::Char('p') && !busy {
+                        return Ok(Action::Submit("/provider".into()));
+                    }
+                    if ctrl && k.code != Key::Char('c') {
+                        return Ok(Action::Tick);
+                    }
                     return Ok(u.pick_key(if ctrl && k.code == Key::Char('c') {
                         Key::Esc
                     } else {
                         k.code
                     }));
+                }
+                if !ctrl && matches!(k.code, Key::Char(_)) {
+                    u.notice.clear();
+                }
+                let commands = u.commands();
+                if !commands.is_empty() {
+                    match k.code {
+                        Key::Up | Key::BackTab => {
+                            u.command_index = u.command_index.saturating_sub(1);
+                            return Ok(Action::Tick);
+                        }
+                        Key::Down => {
+                            u.command_index = (u.command_index + 1).min(commands.len() - 1);
+                            return Ok(Action::Tick);
+                        }
+                        Key::Enter if !busy && k.modifiers.is_empty() => u.complete(),
+                        Key::Esc => {
+                            u.input.clear();
+                            u.cursor = 0;
+                            u.command_index = 0;
+                            return Ok(Action::Tick);
+                        }
+                        Key::Tab => (),
+                        _ => u.command_index = 0,
+                    }
                 }
                 match k.code {
                     Key::Tab => u.complete(),
@@ -118,7 +195,7 @@ impl Terminal {
                             STANDARD.encode(&u.last_answer)
                         )?;
                         std::io::stdout().flush()?;
-                        u.say("@ Clipboard copy requested · requires OSC 52 support")
+                        u.notice("Clipboard copy requested · requires OSC 52 support")
                     }
                     Key::Char('c') if ctrl => {
                         return Ok(if busy { Action::Cancel } else { Action::Exit });
@@ -156,6 +233,7 @@ impl Terminal {
                     }
                     Key::Esc if busy => return Ok(Action::Cancel),
                     Key::Esc => {
+                        u.notice.clear();
                         u.input.clear();
                         u.cursor = 0;
                         u.index = u.history.len()
@@ -183,10 +261,13 @@ impl Terminal {
                     Key::Enter if !busy && !u.input.trim().is_empty() => {
                         let text = std::mem::take(&mut u.input);
                         u.cursor = 0;
-                        if u.history.len() >= 200 {
-                            u.history.remove(0);
+                        if !text.starts_with('/') {
+                            if u.history.len() >= 200 {
+                                u.history.remove(0);
+                            }
+                            u.history.push(clean(&text));
                         }
-                        u.history.push(clean(&text));
+                        u.command_index = 0;
                         u.index = u.history.len();
                         u.offset = 0;
                         return Ok(Action::Submit(text));
@@ -201,6 +282,19 @@ impl Terminal {
     }
 }
 impl Screen {
+    pub fn confirm(&mut self, text: String) {
+        self.confirmation = Some(text);
+        self.refresh()
+    }
+    pub fn notice(&mut self, text: impl AsRef<str>) {
+        self.notice = clean(text.as_ref()).replace('\n', " ");
+        self.refresh()
+    }
+    pub fn restore(&mut self, text: &str) {
+        if self.input.is_empty() {
+            self.insert(text);
+        }
+    }
     pub fn recall(&mut self, messages: impl Iterator<Item = String>) {
         self.history = messages.take(200).collect();
         self.index = self.history.len();
@@ -235,7 +329,7 @@ impl Screen {
         self.input.insert_str(self.cursor, &text[..len]);
         self.cursor += len;
         if len < text.len() {
-            self.say("! Input truncated at 8192 bytes")
+            self.notice("Input truncated at 8192 bytes")
         }
     }
     pub fn refresh(&mut self) {
@@ -250,11 +344,41 @@ impl Screen {
         self.add(false, text.as_ref())
     }
     pub fn add(&mut self, tool: bool, text: &str) {
-        for line in clean(text).lines() {
-            if self.offset > 0 && (!tool || self.tools) {
+        self.push(if tool { Kind::Tool } else { Kind::Text }, text)
+    }
+    pub fn info(&mut self, text: impl AsRef<str>) {
+        self.push(Kind::Info, text.as_ref())
+    }
+    pub fn tool(&mut self, id: &str, done: bool) {
+        if !done {
+            self.info("Running tool")
+        } else if let Some((_, label)) = self
+            .lines
+            .iter_mut()
+            .rev()
+            .find(|(kind, label)| *kind == Kind::Info && label == "Running tool")
+        {
+            *label = "Tool finished".into()
+        } else {
+            self.info("Tool finished")
+        }
+        self.add(
+            true,
+            &format!("{}   {}", if done { "Finished" } else { "Started" }, id),
+        )
+    }
+    pub fn message(&mut self, user: bool, text: &str) {
+        if !self.lines.is_empty() {
+            self.push(Kind::Text, "")
+        }
+        self.push(if user { Kind::User } else { Kind::Reply }, text)
+    }
+    fn push(&mut self, kind: Kind, text: &str) {
+        for line in clean(text).split('\n') {
+            if self.offset > 0 && (kind != Kind::Tool || self.tools) {
                 self.offset += 1;
             }
-            self.lines.push((tool, line.into()))
+            self.lines.push((kind, line.into()))
         }
         if self.lines.len() > 3000 {
             self.lines.drain(..self.lines.len() - 3000);

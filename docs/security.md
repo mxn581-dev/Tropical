@@ -2,6 +2,12 @@
 
 Tropical is intended for a single user on a trusted workstation. Treat both the checkout and model replies as untrusted. Keep projects containing regulated or sensitive data outside this preview unless you can provide independent containment and have authorized the exact sharing. No clinical data was used in development.
 
+## Interactive setup
+
+Opening the terminal checks trusted PATH entries and asks supported native CLIs for login or plan status. These checks can contact account services. F5 in the provider picker also requests Codex account and rate windows. No task is submitted by discovery. Qwen exposes a subscription mode but no verified account probe here.
+
+Enabling access with Y saves the project grant. If continuing an existing conversation requires broader permissions, the prompt lists the handoff group. This grant persists across the project and can affect future automatic failover. Esc cancels without saving. A fresh project has no selected files and sharing starts disabled. Use `/settings` to inspect current policy before granting access. The native login checks run again on execution.
+
 ## Before enabling a provider
 
 1. Verify the installed executable, PATH, account, plan limits, overage controls and terms in its native application. Disable automatic purchases, metered fallbacks and unwanted plugins in your own environment. If you cannot establish a safe native configuration, keep that provider disabled.

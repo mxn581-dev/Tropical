@@ -10,3 +10,5 @@ tropical-core.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 base64 = "0.22"
+unicode-width = "0.2"
+unicode-segmentation = "1"

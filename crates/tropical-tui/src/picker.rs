@@ -1,78 +1,165 @@
 use super::{Action, Key, Screen};
-const COMMANDS: &str = "/help /new /clear /provider /models /route /settings /sessions /usage /resume /switch /status /checkpoint /diff /handoff /context /compact /memory /history /exit";
+
+pub const COMMANDS: &[(&str, &str)] = &[
+    ("/help", "Commands and keyboard shortcuts"),
+    ("/provider", "Choose a provider and model"),
+    ("/sessions", "Find a recent conversation"),
+    ("/new", "Start a fresh conversation"),
+    ("/setup", "Review project access and manual default"),
+    ("/usage", "See quota and token reports"),
+    ("/models", "Browse allowed models"),
+    ("/status", "Show the current session or project"),
+    ("/diff", "Review proposed edits"),
+    ("/context", "Inspect context size"),
+    ("/history", "Inspect recent session events"),
+    ("/memory", "Read or add session notes"),
+    ("/checkpoint", "Save a checkpoint"),
+    ("/handoff", "Preview the continuation prompt"),
+    ("/compact", "Fold older messages into excerpts"),
+    ("/resume", "Continue unfinished work or load a session"),
+    ("/switch", "Open a saved session"),
+    ("/route", "Inspect or set the routing policy"),
+    ("/settings", "Inspect project settings"),
+    ("/clear", "Clear the visible transcript"),
+    ("/exit", "Leave Tropical"),
+];
+
+fn fuzzy(query: &str, text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut chars = lower.chars();
+    query.chars().all(|ch| chars.any(|c| c == ch))
+}
+
+#[derive(Default)]
+pub struct Choice {
+    pub group: String,
+    pub label: String,
+    pub detail: String,
+    pub status: String,
+    pub command: String,
+    pub current: bool,
+    pub blocked: bool,
+}
 
 pub(crate) struct Picker {
     pub title: &'static str,
     pub query: String,
     pub index: usize,
-    items: Vec<(String, String)>,
+    pub setup: bool,
+    pub providers: bool,
+    items: Vec<Choice>,
     replace: Option<usize>,
 }
+
 impl Picker {
-    pub fn matches(&self) -> Vec<&(String, String)> {
+    pub fn matches(&self) -> Vec<&Choice> {
         let query = self.query.to_lowercase();
         self.items
             .iter()
-            .filter(|(label, _)| label.to_lowercase().contains(&query))
+            .filter(|item| fuzzy(&query, &format!("{} {}", item.group, item.label)))
             .collect()
     }
 }
+
 impl Screen {
+    pub fn checking(&mut self) {
+        if let Some(p) = &mut self.picker {
+            p.title = "Checking sign-ins and quota…";
+        }
+        self.refresh()
+    }
+    pub fn providers(&mut self, items: Vec<Choice>, setup: bool) {
+        let index = items
+            .iter()
+            .position(|x| x.current)
+            .or_else(|| items.iter().position(|x| !x.blocked))
+            .unwrap_or_default();
+        self.picker = Some(Picker {
+            title: if setup {
+                "Connect a provider"
+            } else {
+                "Provider and model"
+            },
+            items,
+            setup,
+            providers: true,
+            query: String::new(),
+            index,
+            replace: None,
+        });
+        self.refresh()
+    }
+
     pub fn pick(&mut self, title: &'static str, items: Vec<(String, String)>) {
         self.picker = Some(Picker {
             title,
-            items,
+            items: items
+                .into_iter()
+                .map(|(label, command)| Choice {
+                    label,
+                    command,
+                    ..Default::default()
+                })
+                .collect(),
             query: String::new(),
+            setup: false,
+            providers: false,
             index: 0,
             replace: None,
         });
         self.refresh()
     }
+
+    pub(super) fn commands(&self) -> Vec<(&'static str, &'static str)> {
+        if !self.input.starts_with('/') || self.input.contains(char::is_whitespace) {
+            return vec![];
+        }
+        let query = self.input.to_lowercase();
+        let mut items = COMMANDS
+            .iter()
+            .copied()
+            .filter(|(name, _)| fuzzy(&query, name))
+            .collect::<Vec<_>>();
+        items.sort_by_key(|(name, _)| (!name.starts_with(&query), *name != query));
+        items
+    }
+
     pub(super) fn complete(&mut self) {
+        if let Some((cmd, _)) = self.commands().get(self.command_index) {
+            self.input = cmd.to_string();
+            self.cursor = self.input.len();
+            self.command_index = 0;
+            return;
+        }
         let prefix = &self.input[..self.cursor];
-        let word = prefix.split_whitespace().next_back().unwrap_or("");
-        let (start, choices): (usize, Vec<String>) =
-            if prefix.starts_with('/') && !prefix.contains(char::is_whitespace) {
-                (
-                    0,
-                    COMMANDS
-                        .split_whitespace()
-                        .filter(|s| s.starts_with(prefix))
-                        .map(String::from)
-                        .collect(),
-                )
-            } else {
-                let word = if prefix.ends_with(char::is_whitespace) {
-                    ""
-                } else {
-                    word
-                };
-                let name = word.strip_prefix('@').unwrap_or(word);
-                (
-                    prefix.len() - name.len(),
-                    self.paths
-                        .iter()
-                        .filter(|s| s.starts_with(name))
-                        .cloned()
-                        .collect(),
-                )
-            };
+        let word = if prefix.ends_with(char::is_whitespace) {
+            ""
+        } else {
+            prefix.split_whitespace().next_back().unwrap_or("")
+        };
+        let name = word.strip_prefix('@').unwrap_or(word);
+        let start = prefix.len() - name.len();
+        let choices = self
+            .paths
+            .iter()
+            .filter(|path| path.starts_with(name))
+            .map(|s| (s.clone(), s.clone()))
+            .collect::<Vec<_>>();
         if choices.is_empty() {
             return;
         }
-        self.pick(
-            "Complete",
-            choices.into_iter().map(|s| (s.clone(), s)).collect(),
-        );
+        self.pick("Selected paths", choices);
         self.picker.as_mut().unwrap().replace = Some(start);
         if self.picker.as_ref().unwrap().items.len() == 1 {
             self.pick_key(Key::Enter);
         }
     }
+
     pub(super) fn pick_key(&mut self, key: Key) -> Action {
         let picker = self.picker.as_mut().unwrap();
         match key {
             Key::Esc => self.picker = None,
+            Key::F(5) if picker.providers => return Action::Refresh(picker.setup),
             Key::Up | Key::BackTab => picker.index = picker.index.saturating_sub(1),
             Key::Down | Key::Tab => {
                 picker.index = (picker.index + 1).min(picker.matches().len().saturating_sub(1))
@@ -86,14 +173,20 @@ impl Screen {
                 picker.index = 0;
             }
             Key::Enter => {
-                if let Some((_, value)) = picker.matches().get(picker.index) {
-                    let value = value.clone();
+                if let Some(choice) = picker.matches().get(picker.index) {
+                    if choice.blocked {
+                        return Action::Tick;
+                    }
+                    let value = choice.command.clone();
                     let replace = picker.replace;
+                    let setup = picker.setup;
                     self.picker = None;
                     if let Some(start) = replace {
                         self.input.drain(start..self.cursor);
                         self.cursor = start;
                         self.insert(&value);
+                    } else if setup {
+                        return Action::Setup(value);
                     } else {
                         return Action::Submit(value);
                     }
@@ -104,7 +197,6 @@ impl Screen {
         Action::Tick
     }
 }
-
 #[test]
 fn completion_and_filter() {
     let mut u = Screen::default();
@@ -123,4 +215,29 @@ fn completion_and_filter() {
     );
     u.pick_key(Key::Char('x'));
     assert!(matches!(u.pick_key(Key::Enter),Action::Submit(line) if line=="b"));
+}
+
+#[test]
+fn palette_and_draft() {
+    let mut screen = Screen::default();
+    screen.insert("/");
+    assert_eq!(screen.commands().len(), COMMANDS.len());
+    screen.insert("prvd");
+    assert_eq!(screen.commands()[0].0, "/provider");
+    screen.complete();
+    assert_eq!(screen.input, "/provider");
+    screen.insert(" codex");
+    assert!(screen.commands().is_empty());
+    screen.providers(
+        vec![Choice {
+            group: "claude".into(),
+            blocked: true,
+            ..Default::default()
+        }],
+        true,
+    );
+    assert!(matches!(screen.pick_key(Key::Enter), Action::Tick));
+    assert!(screen.picker.is_some());
+    screen.pick_key(Key::Esc);
+    assert_eq!(screen.input, "/provider codex");
 }

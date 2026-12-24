@@ -14,13 +14,13 @@ with tempfile.TemporaryDirectory() as home:
                            stdin=slave,stdout=slave,stderr=slave)
         os.close(slave)
         output=b""
-        while b"/help" not in output:
+        while b"Connect a provider" not in output:
             assert select.select([master],[],[],4)[0],output
             output+=os.read(master,65536)
         return (time.perf_counter()-start)*1000,p,master
 
     def stop(p,master):
-        os.write(master,b"/exit\r")
+        os.write(master,b"\x03")
         assert p.wait(3)==0
         os.close(master)
 

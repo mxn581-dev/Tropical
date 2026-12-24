@@ -1,6 +1,6 @@
 # Configuration
 
-Use `tropical init` and edit the path printed by `tropical config`. The [complete default](../examples/config.toml) is valid TOML. The automation section is optional. Unknown fields are rejected. The canonical launch directory identifies the project. Different launch directories have different sessions. Storage defaults to `$HOME/.tropical/<project-hash>` on Unix and `%LOCALAPPDATA%\.tropical\<project-hash>` on Windows. Set `TROPICAL_HOME` to a trusted absolute directory outside the checkout to change the parent.
+Start with `tropical` and choose a provider. The first confirmation creates the local policy. You can also create an all-disabled policy with `tropical init`. For advanced settings, edit the path printed by `tropical config`. The [complete default](../examples/config.toml) is valid TOML. The automation section is optional. Unknown fields are rejected. The canonical launch directory identifies the project. Different launch directories have different sessions. Storage defaults to `$HOME/.tropical/<project-hash>` on Unix and `%LOCALAPPDATA%\.tropical\<project-hash>` on Windows. Set `TROPICAL_HOME` to a trusted absolute directory outside the checkout to change the parent.
 
 |Setting|Semantics|
 |---|---|

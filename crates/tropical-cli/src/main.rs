@@ -200,7 +200,20 @@ async fn main() -> Result<()> {
             read_only_commands,
             message,
         }) => {
-            let state = open(&p)?.get(id)?;
+            let db = open(&p)?;
+            if id.is_none()
+                && provider.is_none()
+                && message.is_none()
+                && !reviewed
+                && db.list()?.is_empty()
+            {
+                if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+                    return ui::launch(p, None).await;
+                }
+                println!("No saved conversations yet. Launch tropical to start one.");
+                return Ok(());
+            }
+            let state = db.get(id)?;
             let id = state.id;
             if state.status == "complete" && message.is_none() && provider.is_none() {
                 if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {

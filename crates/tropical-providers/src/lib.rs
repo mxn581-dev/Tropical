@@ -152,37 +152,72 @@ pub fn claude_subscription(method: &str, plan: &str) -> bool {
     method == "claude.ai" && matches!(plan, "pro" | "max" | "ultra" | "team" | "enterprise")
 }
 pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !has_api_override(p),
-        "API or authentication override detected"
-    );
+    login_label(p, path)
+        .await
+        .map(drop)
+        .map_err(anyhow::Error::msg)
+}
+
+/// Never return native error bodies, account IDs or other unfiltered output.
+async fn login_label(p: Provider, path: &std::path::Path) -> Result<String, &'static str> {
+    if has_api_override(p) {
+        return Err("API or auth override set · remove it and relaunch");
+    }
     match p {
         Provider::Claude => {
-            let (method, plan) = claude_status(path).await?;
-            anyhow::ensure!(
-                claude_subscription(&method, &plan),
-                "Claude subscription login not established"
-            );
+            let (method, plan) = claude_status(path)
+                .await
+                .map_err(|_| "First-party login unavailable · check claude auth status")?;
+            if !claude_subscription(&method, &plan) {
+                return Err("Claude subscription not established · check claude auth status");
+            }
+            Ok(format!("claude.ai · {plan}"))
         }
         Provider::Codex => {
-            let status = probe(path, &["login", "status"], true).await?;
-            anyhow::ensure!(
-                status
-                    .lines()
-                    .any(|l| l.trim() == "Logged in using ChatGPT"),
-                "Codex ChatGPT login not established"
-            );
+            let status = probe(path, &["login", "status"], true)
+                .await
+                .map_err(|_| "Sign-in unavailable · check codex login status")?;
+            if !status
+                .lines()
+                .any(|l| l.trim() == "Logged in using ChatGPT")
+            {
+                return Err("ChatGPT login required · check codex login status");
+            }
+            Ok("ChatGPT · plan unverified".into())
         }
         Provider::Antigravity => {
-            // agy documents that usage is unavailable with Gemini API key auth.
-            quota::agy_signed_in(path).await?;
-            let v = quota::agy_usage(path).await?;
-            anyhow::ensure!(
-                quota::subscription(&v),
-                "Antigravity subscription not established"
-            );
+            quota::agy_signed_in(path)
+                .await
+                .map_err(|_| "Sign-in unavailable · check agy login --status")?;
+            let v = quota::agy_usage(path)
+                .await
+                .map_err(|_| "Quota unavailable · check agy usage")?;
+            if !quota::subscription(&v) {
+                return Err(match quota::tier(&v) {
+                    "Individual" => "Individual tier · Pro or Ultra subscription required",
+                    "unknown" => "Subscription tier unknown · check agy usage",
+                    _ => "No visible quota groups · check agy usage",
+                });
+            }
+            let mut label = format!("Signed in · {}", quota::tier(&v));
+            let low = v["command"]["data"]["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|g| g["buckets"].as_array().into_iter().flatten())
+                .filter_map(|b| b["remaining_fraction"].as_f64())
+                .filter(|f| (0.0..=1.0).contains(f))
+                .reduce(f64::min);
+            if let Some(low) = low {
+                label.push_str(&format!(" · min {:.1}% left", low * 100.0));
+            }
+            Ok(label)
         }
-        Provider::Qwen => (),
+        Provider::Qwen => Ok("Qwen Subscription · login unverified".into()),
     }
-    Ok(())
+}
+
+pub async fn discover(p: Provider) -> Result<String, &'static str> {
+    let path = locate(p).ok_or("CLI missing from trusted PATH")?;
+    login_label(p, &path).await
 }
