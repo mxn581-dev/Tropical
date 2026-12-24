@@ -667,9 +667,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "serde_json",
  "tokio",
  "tropical-core",
  "tropical-providers",
+ "uuid",
 ]
 
 [[package]]

@@ -136,6 +136,11 @@ impl Project {
             (1..=86400).contains(&config.timeout_seconds),
             "invalid timeout"
         );
+        ensure!(
+            config.constraints.iter().all(|s| crate::clean(s) == *s)
+                && config.constraints.iter().map(String::len).sum::<usize>() <= 4096,
+            "invalid constraints"
+        );
         ensure!(!config.router.priority.is_empty(), "empty priority list");
         Ok(Self { root, dir, config })
     }
