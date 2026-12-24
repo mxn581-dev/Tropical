@@ -15,3 +15,5 @@ M5. A project lock serializes runs and approvals. A failed turn commits scratch 
 M6. Antigravity consumes one user envelope and closes stdin. Qwen uses text stdin and stream-json output. Account quota retrieval is kept separate from local usage. Native authentication is untouched. Fixtures verify dispatch, not provider acceptance.
 
 M7. Scheduler ranks candidates separately from authorization. Manual pins, priority and auto preserve order, conserve defers the first, round-robin advances after the last recorded run, task matches keywords, quota-aware sorts known headroom before unknown then exhausted. Only confirmed exhaustion supplies local headroom today. Native agy usage is explicit and display-only.
+
+M8. Ratatui redraws only when state changes. One asynchronous execution feeds UI events. Idle input uses blocking terminal polling, with faster polls during a turn. Coco has compact and expanded forms. Rendering supports headings, bold text, fenced keywords and colored diff lines. Native permission elevation is refused. The CLI handles file approval.

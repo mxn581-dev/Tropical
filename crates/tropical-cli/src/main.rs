@@ -1,4 +1,5 @@
 mod engine;
+mod ui;
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use engine::{Request, open, run, writer};
@@ -97,7 +98,8 @@ async fn main() -> Result<()> {
             println!("Created {} · all providers disabled", p.path().display());
         }
         Some(Action::Doctor | Action::Providers) => tropical_providers::doctor().await,
-        Some(Action::Config) | None => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
+        None => ui::launch(p).await?,
+        Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
         Some(Action::Run { provider, task }) => {
             submit(
                 &p,
@@ -156,7 +158,7 @@ async fn main() -> Result<()> {
         }
         Some(Action::Usage { antigravity }) => {
             if antigravity {
-                println!("{}", tropical_providers::antigravity_usage().await?);
+                println!("{}", tropical_providers::antigravity_report("usage").await?);
             }
             let db = open(&p)?;
             for provider in ALL {

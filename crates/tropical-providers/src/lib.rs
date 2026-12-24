@@ -67,13 +67,13 @@ mod process;
 pub use process::*;
 mod native;
 pub use native::*;
-pub async fn antigravity_usage() -> anyhow::Result<String> {
+pub async fn antigravity_report(report: &str) -> anyhow::Result<String> {
     use anyhow::{Context, ensure};
     let exe = locate(Provider::Antigravity).context("agy missing")?;
     let out = timeout(
         Duration::from_secs(10),
         Command::new(exe)
-            .arg("usage")
+            .arg(report)
             .current_dir(env::temp_dir())
             .kill_on_drop(true)
             .output(),
