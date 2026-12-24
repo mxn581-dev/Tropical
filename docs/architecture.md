@@ -7,3 +7,5 @@ M1. Four crates separate configuration/domain, adapters, UI and driver. Project 
 M2. The adapter selects arguments, encodes stdin and translates a bounded JSON stream. Drop raw stderr. Cancel through a watch channel, stop process groups on Unix and request tree termination on Windows. A successful exit without a terminal event is inconclusive. Python fixtures are test-only.
 
 M3. Codex and Claude translate complete message blocks as they arrive, ignore reasoning blocks, and only consider provider error envelopes for switching. Error strings are version sensitive. Tests use synthetic native-shaped JSON.
+
+M4. SQLite WAL with full synchronization writes a new immutable event and the current projection together. History survives projection compaction. The handoff includes the current selected text, bounded dialogue, structured user notes and provider-reported commands, distinct from local observations. Local state is plaintext. Retention deletes only expired completed sessions with no pending proposals.
