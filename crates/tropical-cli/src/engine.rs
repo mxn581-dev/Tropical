@@ -25,6 +25,7 @@ pub struct Request {
     pub message: Option<String>,
     pub provider: Option<Provider>,
     pub reviewed: bool,
+    pub read_only_commands: bool,
 }
 fn policy(p: &Project) -> Result<String> {
     let c = &p.config;
@@ -34,7 +35,7 @@ fn policy(p: &Project) -> Result<String> {
         &c.constraints,
     ))?)
 }
-fn verify(p: &Project, s: &State) -> Result<()> {
+pub fn verify(p: &Project, s: &State) -> Result<()> {
     ensure!(
         policy(p)? == s.policy,
         "file sharing policy changed, start a fresh session"
@@ -45,6 +46,16 @@ fn verify(p: &Project, s: &State) -> Result<()> {
         "selected files changed, reconcile before proceeding"
     );
     Ok(())
+}
+pub fn may_share(c: &Config, s: &State, next: Provider) -> bool {
+    let consent = |v| {
+        c.providers
+            .get(v)
+            .is_some_and(|a| a.enabled && a.subscription_confirmed && a.share_handoff)
+    };
+    s.runs
+        .iter()
+        .all(|v| *v == next || (consent(&next) && consent(v)))
 }
 fn choose(
     p: &Project,
@@ -80,16 +91,11 @@ fn choose(
             "already tried"
         } else if !access.is_some_and(|a| a.enabled && a.subscription_confirmed) {
             "authorization or subscription unconfirmed"
-        } else if s.runs.iter().any(|old| {
-            *old != candidate
-                && (!access.is_some_and(|a| a.share_handoff)
-                    || !c
-                        .providers
-                        .get(old)
-                        .is_some_and(|a| a.enabled && a.share_handoff))
-        }) {
+        } else if !may_share(c, s, candidate) {
             "cross-provider sharing disabled"
-        } else if (!retry && db.cooldown(candidate)?.is_some())
+        } else if db
+            .cooldown(candidate)?
+            .is_some_and(|until| until.is_some() || !retry)
             || db.headroom(candidate)? == Some(0)
         {
             "cooldown"
@@ -111,14 +117,23 @@ pub async fn run(
     p: &Project,
     req: Request,
     cancel: watch::Receiver<bool>,
-    mut report: impl FnMut(&E),
+    mut report: impl FnMut(Uuid, &E),
 ) -> Result<Uuid> {
+    ensure!(
+        !req.read_only_commands
+            || (req.id.is_some() && req.provider == Some(Provider::Codex) && req.message.is_some()),
+        "read-only commands require an explicit codex selection and message"
+    );
     let mut db = open(p)?;
     let _guard = writer(p)?;
-    db.prune(p.config.retention_days)?;
+    db.prune_except(p.config.retention_days, req.id)?;
     let mut state = if let Some(id) = req.id {
         let mut s = db.get(Some(id))?;
         verify(p, &s)?;
+        ensure!(
+            !req.read_only_commands || (s.status == "complete" && s.files.proposed.is_empty()),
+            "native command follow-up requires a completed session with no unapproved proposals"
+        );
         if matches!(s.status.as_str(), "running" | "interrupted") || !s.active.is_empty() {
             if s.status == "running" {
                 db.append(&mut s, E::SessionInterrupted)?;
@@ -141,7 +156,8 @@ pub async fn run(
             "already complete. Use --message for a new turn"
         );
         if req.message.is_some() {
-            s.task = Uuid::new_v4()
+            s.task = Uuid::new_v4();
+            s.run = Uuid::new_v4()
         }
         s
     } else {
@@ -157,14 +173,17 @@ pub async fn run(
             policy(p)?,
         );
         db.append(&mut s, E::SessionStarted)?;
+        report(s.id, &E::SessionStarted);
         s
     };
-    if let Some(task) = req.message {
+    if let Some(ref task) = req.message {
         ensure!(
             !task.trim().is_empty() && task.len() <= 8192,
             "invalid message"
         );
-        db.append(&mut state, E::UserMessage(clean(&task)))?;
+        let task = clean(task);
+        ensure!(!task.trim().is_empty(), "empty message after filtering");
+        db.append(&mut state, E::UserMessage(task))?;
     }
     let mut seen = BTreeSet::new();
     let config = &p.config;
@@ -176,6 +195,9 @@ pub async fn run(
             "project policy changed, stopping"
         );
         verify(p, &state)?;
+        if !first || (req.id.is_some() && req.message.is_none()) {
+            state.run = Uuid::new_v4();
+        }
         let explicit = if first { req.provider } else { None };
         let Some(next) = choose(
             p,
@@ -183,7 +205,7 @@ pub async fn run(
             &mut state,
             &seen,
             explicit,
-            first && req.id.is_some() && explicit.is_some(),
+            first && req.id.is_some() && explicit.is_some() && req.message.is_none(),
         )?
         else {
             bail!(
@@ -194,7 +216,31 @@ pub async fn run(
         seen.insert(next);
         first = false;
         let exe = locate(next).context("executable disappeared")?;
-        let prompt = state.handoff()?;
+        if state.provider.is_some_and(|old| old != next) && explicit.is_some() {
+            let checkpoint = E::CheckpointCreated(state.files.approval()?);
+            db.append(&mut state, checkpoint.clone())?;
+            report(state.id, &checkpoint);
+        }
+        let mut cancel_login = cancel.clone();
+        let login = tokio::select! {
+            _=cancel_login.wait_for(|c|*c)=>bail!("cancelled"),
+            login=tropical_providers::check_login(next,&exe)=>login,
+        };
+        if let Err(e) = login {
+            db.append(
+                &mut state,
+                E::Route(format!("blocked {next}: native login or API override")),
+            )?;
+            bail!("{next} subscription check failed: {e}");
+        }
+        ensure!(!*cancel.borrow(), "cancelled");
+        ensure!(
+            Project::open()?.render()? == p.render()?,
+            "project policy changed, stopping"
+        );
+        verify(p, &state)?;
+        let prompt = state.prompt(req.read_only_commands)?;
+        let prior = state.files.proposed.clone();
         let scratch = state.files.stage()?;
         let job = Job {
             exe: &exe,
@@ -203,13 +249,21 @@ pub async fn run(
             timeout: Duration::from_secs(config.timeout_seconds),
             cancel: cancel.clone(),
         };
-        state.run = Uuid::new_v4();
         let change = E::ProviderChanged(next);
-        db.append(&mut state, change.clone())?;
-        report(&change);
+        db.append_batch(
+            &mut state,
+            std::iter::once(change.clone())
+                .chain(req.read_only_commands.then_some(E::ReadOnlyCommandsAllowed)),
+        )?;
+        report(state.id, &change);
         let mut response = String::new();
         let result = execute(&Native(next), job, |event| {
+            if matches!(event, E::AssistantDelta(_)) {
+                report(state.id, &event);
+                return Ok(());
+            }
             if let E::AssistantMessage(text) = &event {
+                response.clear();
                 response.push_str(text)
             }
             if matches!(event, E::ToolCompleted(_)) {
@@ -217,7 +271,7 @@ pub async fn run(
                 state.files.collect(scratch.path(), config, "")?;
             }
             db.append(&mut state, event.clone())?;
-            report(&event);
+            report(state.id, &event);
             Ok(())
         })
         .await;
@@ -243,18 +297,53 @@ pub async fn run(
         let collect = state.files.collect(
             scratch.path(),
             config,
-            if stream.completed && !uncertain {
+            if stream.completed && stream.failure.is_none() && !uncertain {
                 &response
             } else {
                 ""
             },
         );
         let verified = verify(p, &state);
-        if uncertain || collect.is_err() || verified.is_err() {
-            if let Some(f) = stream.failure {
-                db.append(&mut state, E::TaskFailed(f))?
+        // There must be no crash window in which an uncertain failure looks
+        // retryable or a quota checkpoint lacks its cooldown.
+        let interrupted = uncertain || collect.is_err() || verified.is_err();
+        let mut events = Vec::new();
+        for path in prior.keys() {
+            if !state.files.proposed.contains_key(path) {
+                events.push(E::ProposalWithdrawn(path.clone()));
             }
-            db.append(&mut state, E::SessionInterrupted)?;
+        }
+        for (path, text) in &state.files.proposed {
+            if prior.get(path) != Some(text) {
+                events.push(E::FileModified(path.clone()));
+            }
+        }
+        if state.files.proposed != prior {
+            events.push(E::ProposedDiff(state.files.diff()));
+        }
+        if let Some(kind) = stream.failure {
+            if kind.exhausted() {
+                events.push(E::QuotaExhausted {
+                    kind,
+                    reset: stream.reset,
+                });
+            }
+            events.push(E::TaskFailed(kind));
+        }
+        events.push(if interrupted {
+            E::SessionInterrupted
+        } else if stream.failure.is_some() {
+            E::CheckpointCreated(state.files.approval()?)
+        } else {
+            E::TaskCompleted
+        });
+        db.append_batch(&mut state, events.iter().cloned())?;
+        for event in &events {
+            if !matches!(event, E::ProposedDiff(_)) {
+                report(state.id, event);
+            }
+        }
+        if interrupted {
             collect?;
             verified?;
             bail!(
@@ -263,30 +352,10 @@ pub async fn run(
                 stream.failure
             )
         }
-        for path in state.files.proposed.keys().cloned().collect::<Vec<_>>() {
-            let event = E::FileModified(path);
-            db.append(&mut state, event.clone())?;
-            report(&event)
-        }
-        if !state.files.proposed.is_empty() {
-            let diff = state.files.diff();
-            db.append(&mut state, E::ProposedDiff(diff))?;
-        }
         if let Some(kind) = stream.failure {
-            if kind.exhausted() {
-                let event = E::QuotaExhausted {
-                    kind,
-                    reset: stream.reset,
-                };
-                db.append(&mut state, event.clone())?;
-                report(&event);
-            }
-            db.append(&mut state, E::TaskFailed(kind))?;
-            let checkpoint = E::CheckpointCreated(state.files.approval()?);
-            db.append(&mut state, checkpoint.clone())?;
-            report(&checkpoint);
             let router = &config.router;
             if kind.exhausted()
+                && !req.read_only_commands
                 && router.automatic_failover
                 && router.mode != Mode::Manual
                 && seen.len() <= router.max_switches as usize
@@ -295,8 +364,6 @@ pub async fn run(
             }
             bail!("session {} saved after {kind:?}", state.id)
         }
-        db.append(&mut state, E::TaskCompleted)?;
-        report(&E::TaskCompleted);
         return Ok(state.id);
     }
 }

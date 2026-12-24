@@ -17,3 +17,6 @@ uuid.workspace = true
 [[bin]]
 name="tropical"
 path="src/main.rs"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"

@@ -40,7 +40,7 @@ class Handoff(unittest.TestCase):
             'handoff = false','handoff = true').replace("seconds = 300","seconds = 2"))
 
     def call(self,*args,ok=True):
-        p = subprocess.run([BINARY,*args],env=self.env,cwd=self.repo,text=True,capture_output=True,timeout=8)
+        p = subprocess.run([BINARY,*args],env=self.env,cwd=self.repo,text=True,stdin=subprocess.DEVNULL,capture_output=True,timeout=8)
         self.assertEqual(p.returncode==0,ok,p.stderr+p.stdout)
         return p.stdout
 
@@ -164,6 +164,175 @@ class Handoff(unittest.TestCase):
         self.config.write_text(self.config.read_text().replace("handoff = true","handoff = false"))
         state=self.start(False)["state"]
         self.assertEqual(state["runs"],["codex"])
+
+
+    def test_controlled_switch(self):
+        self.config.write_text(self.config.read_text().replace('["answer.py"]','["answer.py","other.py"]'))
+        self.env.update(FAKE_claude="preview",FAKE_codex="follow")
+        self.call("run","--provider","claude","make it 42")
+        doc=json.loads(self.call("export"))
+        self.assertEqual(doc["state"]["model"],"demo")
+        self.assertIn("23% used",self.call("usage"))
+        self.assertNotIn("streaming",str(doc))
+        self.call("resume","--provider","codex","--message","finish")
+        doc=json.loads(self.call("export"))
+        self.assertEqual(doc["state"]["runs"],["claude","codex"])
+        self.assertIsNone(doc["state"]["model"])
+        self.assertEqual(doc["state"]["files"]["proposed"],{"answer.py":"answer = 42\n","other.py":"other = 43\n"})
+        events=[r["event"] for r in doc["history"]]
+        self.assertEqual(events.count({"FileModified":"answer.py"}),1)
+        self.assertLess(next(i for i,e in enumerate(events) if "CheckpointCreated" in e),events.index({"ProviderChanged":"codex"}))
+        self.assertFalse(doc["state"]["failures"])
+        self.assertEqual(self.answer.read_text(),"answer = 40\n")
+
+    def test_approval_after_policy_change(self):
+        self.env.update(FAKE_codex="proposal")
+        doc=self.start()
+        approval=self.call("diff").split()[-1]
+        self.config.write_text(self.config.read_text().replace("constraints = []",'constraints = ["no changes"]'))
+        self.call("apply",doc["state"]["id"],"answer.py","--approve",approval,ok=False)
+        self.assertEqual(self.answer.read_text(),"answer = 40\n")
+
+    def test_known_reset_blocks_retry(self):
+        self.call("route","codex")
+        self.env.update(FAKE_codex="quota_future")
+        self.start(False)
+        self.env.update(FAKE_codex="ok")
+        self.call("resume","--provider","codex",ok=False)
+        self.assertEqual(json.loads(self.call("export"))["state"]["runs"],["codex"])
+
+    def test_manual_consent_revoked(self):
+        self.env.update(FAKE_codex="proposal",FAKE_claude="ok")
+        self.start()
+        section,tail=self.config.read_text().split("[providers.codex]")
+        self.config.write_text(section+"[providers.codex]"+tail.replace("confirmed = true","confirmed = false",1))
+        self.call("resume","--message","continue","--provider","claude",ok=False)
+        self.assertEqual(json.loads(self.call("export"))["state"]["runs"],["codex"])
+
+    def test_account_and_api_gate(self):
+        self.env.update(FAKE_codex="ok",LOGIN="API key")
+        self.assertEqual(self.start(False)["state"]["runs"],[])
+        self.env.update(LOGIN="ChatGPT",OPENAI_API_KEY="synthetic-value")
+        doc=self.start(False)
+        self.assertEqual(doc["state"]["runs"],[])
+        self.assertNotIn("synthetic-value",str(doc))
+
+    def test_unconfirmed_antigravity_tier(self):
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        self.env.update(AGY_TIER="Individual tier")
+        self.call("run","--provider","antigravity","explain",ok=False)
+        self.assertFalse(json.loads(self.call("export"))["state"]["runs"])
+
+    def test_filtered_usage(self):
+        output=self.call("usage","--claude","--codex","--antigravity")
+        for text in ("plan pro","plan plus","weekly","5h","reset unknown","50.0%"):
+            self.assertIn(text,output)
+        self.assertNotIn("@example",output)
+
+    def test_qwen_weekly_redacted(self):
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        self.call("route","qwen")
+        self.env.update(FAKE_qwen="weekly")
+        self.call("run","test",ok=False)
+        doc=json.loads(self.call("export"))
+        self.assertEqual(doc["state"]["failures"],["Weekly"])
+        self.assertNotIn("PRIVATE",str(doc))
+
+    def test_resume_completed_and_command_review(self):
+        self.env.update(FAKE_codex="proposal")
+        doc=self.start()
+        self.assertIn(doc["state"]["id"],self.call("resume"))
+        self.call("resume","--read-only-commands","--provider","codex","--message","test",ok=False)
+        self.assertEqual(json.loads(self.call("export"))["state"]["runs"],["codex"])
+
+    def test_command_opt_in(self):
+        self.env.update(FAKE_codex="ok")
+        self.start()
+        self.env.update(FAKE_codex="commands")
+        args=["resume","--read-only-commands","--message","test","--provider"]
+        self.call(*args,"claude",ok=False)
+        self.call(*args,"codex")
+        doc=json.loads(self.call("export"))
+        self.assertEqual(doc["state"]["commands"],["python3 test.py [exit 0]"])
+        self.assertNotIn("PRIVATE",str(doc))
+        self.env.update(FAKE_codex="quota")
+        self.call(*args,"codex",ok=False)
+        self.assertEqual(json.loads(self.call("export"))["state"]["runs"],["codex"]*3)
+
+    def test_empty_result(self):
+        self.env.update(FAKE_codex="empty")
+        self.assertEqual(self.start(False)["state"]["status"],"interrupted")
+
+    def test_cancel_tree(self):
+        import signal
+        marker=self.bin/"descendant"
+        self.env.update(FAKE_codex="tree",MARKER=str(marker))
+        with subprocess.Popen([BINARY,"run","--provider","codex","test"],env=self.env,cwd=self.repo,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as p:
+            for _ in range(100):
+                if marker.exists() and marker.read_text():
+                    break
+                time.sleep(.02)
+            pid=int(marker.read_text())
+            p.send_signal(signal.SIGINT)
+            self.assertNotEqual(p.wait(4),0)
+        self.assertEqual(json.loads(self.call("export"))["state"]["failures"],["Cancelled"])
+        for _ in range(100):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().split()[2]=="Z":
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(.01)
+        else:
+            self.fail("descendant survived cancellation")
+
+    def test_terminal_switch(self):
+        import pty, select, struct, fcntl, termios
+        self.env.update(FAKE_codex="ok",FAKE_claude="preview",TERM="xterm-256color")
+        self.config.write_text(self.config.read_text().replace("enabled = false","enabled = true"))
+        master,slave=pty.openpty()
+        slave_name=os.ttyname(slave)
+        self.addCleanup(os.close,master)
+        fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",30,104,0,0))
+        p=subprocess.Popen([BINARY],stdin=slave,stdout=slave,stderr=slave,env=self.env,cwd=self.repo)
+        os.close(slave)
+        def wait_for(word):
+            data=b""
+            deadline=time.monotonic()+6
+            while word not in data:
+                if time.monotonic()>deadline:
+                    self.fail(f"Missing {word} in {data[-400:]}")
+                if select.select([master],[],[],.1)[0]:
+                    data+=os.read(master,65536)
+        try:
+            wait_for(b"/help")
+            for name in ("antigravity","qwen","claude"):
+                os.write(master,f"/provider {name}\r".encode())
+                wait_for(b"selected")
+            os.write(master,b"\x1b[200~line1\r\nline2\x1b[201~\r")
+            wait_for(b"streaming")
+            wait_for(b"Turn complete")
+            os.write(master,b"/provider codex\r")
+            wait_for(b"selected")
+            os.write(master,b"next\r")
+            wait_for(b"Turn complete")
+            os.write(master,b"/exit\r")
+            self.assertEqual(p.wait(4),0)
+            slave=os.open(slave_name,os.O_RDWR|os.O_NOCTTY)
+            p=subprocess.Popen([BINARY,"resume"],stdin=slave,stdout=slave,stderr=slave,env=self.env,cwd=self.repo)
+            os.close(slave)
+            wait_for(b"Previous turn completed")
+            os.write(master,b"/exit\r")
+            self.assertEqual(p.wait(4),0)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+        state=json.loads(self.call("export"))["state"]
+        self.assertEqual(state["runs"],["claude","codex"])
+        self.assertEqual(state["objective"],"line1\nline2")
+        self.assertEqual(state["current"],"next")
 
 
 if __name__ == "__main__":

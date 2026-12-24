@@ -1,60 +1,52 @@
-# Verification report · 23 December 2026
+# Tropical 0.2.0 audit and verification
 
-Tested on Ubuntu 24.04.5 x86_64, WSL2, Rust stable 1.100.1. The local install used `cargo install --locked --path crates/tropical-cli --root target/dist`. Rust crates were pre-fetched, then verified offline.
+23 December 2026 Pacific time. Ubuntu 24.04.5 x86-64 on WSL2, stable Rust 1.100.1. The [capability matrix](provider-capabilities.md) covers live results separately from the tests below. The [filtered event extract](live-evidence.json) preserves the order and outcomes observed during development.
 
-|Area|Result and scope|
+## Daily use assessment
+
+Useful for short, reviewed changes to explicitly selected files with Claude and Codex. The controlled handoff preserved a proposed file, sent the original objective, and resulted in a passing test command. It remains a limited environment for prolonged work. Large projects, native threads, interactive tool approvals, remote cancellation, unattended failover and extended use under real workloads remain unverified or unsupported. Manual selection applies between turns. A running turn must finish or be cancelled and reconciled first.
+
+## Implementation audit
+
+Reviewed all four crates, examples, manifests, lockfile, test harnesses, CI and documentation. Found no production mock dispatch. The fake executables live under tests and run on a temporary PATH. Earlier direct scratch writes simulated capabilities that the production prompts ordinarily forbid.
+
+|Area|Finding and resolution|
 |---|---|
-|Format and lint|cargo fmt --all --check and workspace Clippy, all targets with warnings denied, passed|
-|Rust tests|13 passed across core, providers and TUI|
-|Linux integration|15 passed with the release installation and isolated fake executables|
-|Terminal|Ratatui test backend resize coverage and Linux pseudo-terminal startup, help and exit checks|
-|Native discovery|Real codex 0.180.0, claude 2.1.352, agy 1.5.31 and qwen 0.30.3 reported versions. Local help checked.|
-|Native inference|No live tasks, account queries or deliberate quota consumption. No authenticated execution or live failover claim.|
-|Windows|Cross-target type checking and Clippy passed for x86_64-pc-windows-msvc using blake3/pure and LIBSQLITE3_SYS_USE_PKG_CONFIG=1. This bypasses the bundled C build for checking. Linking, process cleanup, native adapters and terminal behavior require Windows execution. A CI workflow is included and has not run here.|
+|Native accounts|An installed CLI and a TOML checkbox could mask API mode. Common key and endpoint overrides now block inference. Claude requires first-party subscription auth. Codex checks ChatGPT login and ignores user config on exec. Qwen explicitly selects subscription mode. Antigravity checks native quota group visibility and rejects the observed Individual marker. These checks cannot attest to spending limits or detect every configuration.|
+|Parsing and errors|Concatenated Codex commentary could invalidate a final proposal. The final complete message is used. Empty successes, malformed streams and unexpected trailing records fail closed. A quota-sounding sentence alone no longer authorizes failover. Qwen diagnostic messages are suppressed. Native permission requests terminate the attempt.|
+|Streams|Claude text deltas and Antigravity fragments can update the screen without polluting durable history or duplicating the final answer. Antigravity tool steps and nested init model are recognized. Codex and Qwen show complete message blocks. Raw stderr and reasoning are discarded.|
+|Routing and approval|An explicit selection could bypass future cooldowns. Only an explicit CLI retry without a new message can retry an unknown reset. The engine rechecks prior sharing and subscription consent, policy and selected bytes before transfers. Applying also verifies the original sharing policy and all selected baselines. A command follow-up requires explicit Codex selection, completed work and no pending proposals.|
+|Journal and restart|A failed first turn could lose its session in the UI. The UI receives the session ID immediately. A new message resets completed status, retention excludes the session being resumed, and a switch records a checkpoint. Unchanged proposals no longer generate new file events. Terminal events, proposals, cooldown and status commit together. An injected SQLite abort verifies rollback.|
+|Process lifecycle|Version and usage probes previously had unbounded capture or direct-child-only cleanup. They now use bounded streams, timeouts and the same process group or job object guard as inference. A Linux SIGINT test timed out under confinement with the original signal handler. The Unix CLI now polls an atomic SIGINT/SIGTERM flag and passes both inside and outside the sandbox. Detached descendants and abrupt parent death remain limitations.|
+|Interface|Avoided stale provider and usage labels on fresh sessions, replaced raw optional values in status, added explicit account queries, bounded history loading, local session switching, multiline paste normalization, draft recovery, Unicode cursor navigation, inline code and expanded fenced highlighting. New output keeps scrollback open. Historical completion messages are labeled separately. The editor is code-point based and highlighting is heuristic. Terminal clipboard support uses normal selection and bracketed paste.|
+|Installation|The executable directory was absent from the Rust toolchain PATH. The Unix installer uses the user's existing local bin directory, refuses conflicting files and symlinks and never edits startup scripts.|
 
-The end-to-end fixture starts with an uncommitted file containing 40. A fake Codex tool writes 41 into scratch and reports exhaustion. A fake Claude checks for 41 in both the prompt and staged bytes before writing 42. The test checks checkpoint ordering, refuses a stale approval after a local edit, applies the approved proposal once, rejects repeat approval and executes the temporary repository's test. These direct scratch writes simulate tool effects. The real conservative adapters normally request JSON replacements. A separate fixture covers this path.
+## Automated and local checks
 
-Additional cases cover unknown quota, explicit recovery after full exhaustion, unavailable executables, incomplete tool events, timeouts, malformed data, network errors, process death, partial replies, generic rate limits, blocked permission requests, provider consent, changed policy, switch cap, manual routing, other provider streams and an optional Codex quota exchange. Two tests kill the Tropical parent, after a completed first tool and while the receiving CLI is active. They recover the staged proposal, enforce the review gate and resume without changing the source file. A competing writer is refused.
+- Passed formatting, workspace Clippy with warnings denied, 18 Rust tests, debug build and locked workspace release build.
+- All 28 Linux integration tests passed separately against debug, release and the installed binary. Tests use synthetic data only. They cover controlled and quota-triggered switches, unchanged proposals, terminal paste and switching, reopening completed sessions, account gates, permission and cooldown refusals, interruptions, child cleanup, SQLite history, redaction and reviewed command scope. The synthetic quota test changes 40 to 41 in scratch, simulates exhaustion, requires the receiver to see 41, then approves 42 and executes the Python assertion.
+- The release installed at ~/.local/bin/tropical matched target/release/tropical byte for byte. From a separate checkout, version, doctor, providers, status and filtered usage ran. Temporary installs verified no-clobber behavior on conflicting files, symlinks and identical reinstall. The installed binary passed the additional unsandboxed SIGINT fixture.
+- Windows x86_64-pc-windows-msvc cross-target Clippy passed with blake3/pure and LIBSQLITE3_SYS_USE_PKG_CONFIG=1 to skip the bundled C build. No Windows linking, terminal, process or provider execution was attempted. No remote CI or push.
 
 ## Measurements
 
-Single workstation release results. The startup benchmark measures process launch to a rendered /help hint on a 100 by 30 Linux pseudo-terminal with no provider probes. Cold means a fresh data directory. OS caches were not flushed. The second benchmark uses one synthetic 13 KiB file in an ordinary temporary Git repository, local full-sync SQLite and 2,000 assistant events with 128-byte payloads.
+One local release run with a Linux pseudo-terminal at 100 × 30. First launch to the help hint took 44.66 ms. Twenty warm launches measured 10.31 ms median and 10.66 ms p95. Idle resident memory was 8,640 KiB with 0.00% process CPU over five seconds at scheduler tick resolution.
 
-|Metric|Observed|
-|---|---:|
-|First startup|47.57 ms|
-|Warm startup, 20 launches|10.35 ms median, 10.63 ms p95|
-|Idle resident memory, excluding children|8,376 KiB|
-|Idle process CPU over five seconds|0.00% at scheduler tick resolution|
-|Durable event append throughput|392 events/s|
-|Database growth after close, 2,000 events|933,888 bytes|
-|Serialize materialized checkpoint, 500 iterations|25.61 µs mean|
-|Construct handoff, 500 iterations|31.54 µs mean|
-|Context package|16,964 bytes|
-|Capture files and Git, prepare and stage, 30 iterations|13.58 ms mean|
-|Reopen SQLite and load state, 100 iterations|993.06 µs mean|
+The included synthetic 13 KiB benchmark measured 370 durable events/s and 933,888 bytes of growth over 2,000 events. Checkpoint serialization took 25.47 µs, handoff preparation 30.67 µs for 17,022 bytes, capture and staging 13.58 ms and reopen 891.63 µs. Provider startup and inference are excluded. These measurements do not establish long-session performance.
 
-The measured startup, idle and preparation targets were met on this workload. Handoff timings exclude provider launch, model time, remote reconciliation and subprocess shutdown. The benchmark does not predict performance on large repositories, network filesystems or Windows.
-
-## Reproduce
+## Reproduce without inference
 
 ```sh
+cargo fmt --all
 cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
-cargo build --release --locked
-TROPICAL_BIN=target/release/tropical python3 tests/integration.py -v
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build
+python3 tests/integration.py
+cargo build --release --workspace --locked
+TROPICAL_BIN=target/release/tropical python3 tests/integration.py
 python3 tests/startup.py
 cargo run --locked --release -p tropical-core --example measure
 ```
 
-The Python harness requires Linux, Git and Python 3. It creates temporary fake providers on an isolated PATH. For an optional real smoke test use a separate empty test directory with a fresh policy, no selected files, one verified native subscription, manual routing and a 20-second timeout. Run `tropical run --provider codex "Reply with OK only"` once. This consumes real usage and may be billable. Never force an exhaustion event.
-
-## Remaining work
-
-- Validate each native turn, subscription-only behavior and current event schema with authorized opt-in accounts. Detect more provider-specific rejections only after obtaining safe evidence. No common authoritative balance API is assumed.
-- Expand isolation and process supervision, test permission equivalence across providers, validate Windows native executables and consider safely supporting Windows package-manager shims. Current discovery expects .exe on Windows. Network access and native hooks are outside Tropical's complete control.
-- Native thread resumption, interactive tool approval bridges, automatic repository discovery and autonomous command/test execution are unavailable. Recovery uses a fresh local handoff. Run tests independently and record important results with `note`.
-- Improve editor navigation, syntax highlighting and Markdown beyond the current subset. UI tool details display only normalized events. There is no raw terminal replay, automatic reset timer, animated mascot, background service or automatic summary generator.
-- Add schema migrations, stronger secret handling and secure temporary-state recovery. Validate high-volume and adversarial workloads. Review the [security notes](security.md) before sharing source material.
-- Establish a signed release process. Local binaries are unsigned and the included CI configuration has not executed remotely.
+The Python harness requires Linux, Git and Python 3. Read the [security notes](security.md) before enabling native inference. Never induce a real limit for testing.

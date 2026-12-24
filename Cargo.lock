@@ -977,11 +977,12 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "tropical-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
  "serde_json",
+ "signal-hook",
  "tokio",
  "tropical-core",
  "tropical-providers",
@@ -991,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "tropical-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1007,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "tropical-providers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -1019,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "tropical-tui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "crossterm",

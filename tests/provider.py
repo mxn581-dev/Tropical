@@ -6,15 +6,28 @@ from pathlib import Path
 def send(**event):
     print(json.dumps(event), flush=True)
 
+if sys.argv[1:]==["login","status"]:
+    print("Logged in using "+os.getenv("LOGIN","ChatGPT"),file=sys.stderr)
+    sys.exit()
+if "auth" in sys.argv:
+    send(loggedIn=True,authMethod="claude.ai",subscriptionType="pro",apiProvider="firstParty")
+    sys.exit()
 if "--version" in sys.argv:
     print("fixture 1.0")
+    sys.exit()
+if sys.argv[1:]==["usage","--json"]:
+    send(command={"data":{"description":os.getenv("AGY_TIER","Example paid tier"),"groups":[{"name":"Example models","buckets":[
+        {"remaining_fraction":0.75,"window":"5h","reset_time":"2099-01-01T00:00:00Z"},
+        {"remaining_fraction":0.5,"window":"weekly"}]}]}})
     sys.exit()
 if "app-server" in sys.argv:
     assert json.loads(input())["method"]=="initialize"
     send(id=1,result={})
     assert json.loads(input())["method"]=="initialized"
+    assert json.loads(input())==dict(id=2,method="account/read",params={"refreshToken":False})
+    send(id=2,result={"account":{"type":"chatgpt","planType":"plus","email":"hidden@example.com"}})
     assert json.loads(input())["method"]=="account/rateLimits/read"
-    send(id=2,result={"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300}}})
+    send(id=3,result={"rateLimits":{"primary":{"usedPercent":25,"windowDurationMins":300}}})
     sys.exit()
 prompt = sys.stdin.read()
 name = Path(sys.argv[0]).stem
@@ -22,6 +35,50 @@ mode = os.getenv("FAKE_" + name, "ok")
 def pause():
     Path(os.environ["MARKER"]).write_text(str(os.getpid()))
     time.sleep(60)
+if name=="codex":
+    assert "--ignore-user-config" in sys.argv and "read-only" in sys.argv
+if name=="qwen":
+    assert "qwen-subscription" in sys.argv
+if name=="claude":
+    assert "--restricted" in sys.argv and "--include-partial-messages" in sys.argv
+if mode=="quota_future":
+    send(type="turn.failed",error=dict(code="weekly_limit_reached",resets_at=4102444800))
+    sys.exit(1)
+if mode=="weekly":
+    send(type="assistant",message={"content":[dict(type="text",text="[API Error: You've used up your weekly credits. (request_id: PRIVATE)]")]})
+    send(type="result",is_error=True,usage=dict(input_tokens=0,output_tokens=0))
+    sys.exit(1)
+if mode=="preview":
+    send(type="system",subtype="init",model="demo",session_id="demo")
+    send(type="stream_event",event={"type":"content_block_delta","delta":{"type":"text_delta","text":"streaming"}})
+    time.sleep(.2)
+    send(type="rate_limit_event",rate_limit_info=dict(rateLimitType="five_hour",status="allowed",utilization=.23))
+    text=json.dumps({"tropical_files":{"answer.py":"answer = 42\n"},"progress":"answer done"})
+    send(type="assistant",message={"content":[dict(type="text",text=text)]})
+    send(type="result",subtype="success",result=text,is_error=False)
+    sys.exit()
+if mode=="follow":
+    data=json.loads(prompt.split("\n",1)[1])
+    assert data["observations"]["checkpoint"]
+    assert data["objective"]=="make it 42"
+    assert "answer done" in str(data["recent_untrusted_conversation"])
+    assert Path("answer.py").read_text()==data["selected_files_at_checkpoint"]["answer.py"]=="answer = 42\n"
+    send(type="item.completed",item=dict(type="agent_message",text="I will inspect."))
+    send(type="item.completed",item=dict(type="agent_message",text=json.dumps({"tropical_files":{"other.py":"other = 43\n"}})))
+    send(type="turn.completed")
+    sys.exit()
+if mode=="empty":
+    send(type="turn.completed")
+    sys.exit()
+if mode=="commands":
+    assert "Only the read-only" in prompt
+    send(type="item.started",item=dict(type="command_execution",id="check"))
+    send(type="item.completed",item=dict(type="command_execution",id="check",command="python3 test.py",exit_code=0,aggregated_output="PRIVATE"))
+if mode=="tree":
+    import subprocess
+    child=subprocess.Popen(["/bin/sleep","30"])
+    Path(os.environ["MARKER"]).write_text(str(child.pid))
+    time.sleep(30)
 if mode == "pause":
     pause()
 if mode == "proposal":

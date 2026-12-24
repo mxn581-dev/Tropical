@@ -1,5 +1,11 @@
 # Architecture decisions
 
+## Changes in 0.2.0
+
+The original milestones below describe 0.1. The [current audit](verification.md) and [live matrix](provider-capabilities.md) supersede their verification claims. The driver rechecks native login where supported, policy and selected bytes before launch. A selected manual transfer records a checkpoint before the next provider starts. Normalized terminal events, proposals, cooldown and outcome commit together. Optional previews are transient. Completed assistant messages form the durable dialogue. Local reconstruction preserves the objective and selected files. A one-turn Codex option permits explicitly requested native read-only commands on completed, reviewed sessions.
+
+## Original decisions
+
 M0. Use Rust libraries with a small command driver. One local project writer owns SQLite and a bounded child process at a time. Typed events and a projection commit together. Use short-lived provider executions with explicitly selected text files in a disposable directory. Return edits for human review. Do not run repository commands from model text. Fresh prompts carry observed facts and separately labelled claims. Fail closed when prior work cannot be reconciled. No provider was invoked for inference during the audit.
 
 M1. Four crates separate configuration/domain, adapters, UI and driver. Project means canonical launch directory. Store policy outside the checkout under a hash of this path. PATH discovery is separate from explicit version probes, and auth is never inferred. Only native executables are resolved on Windows.

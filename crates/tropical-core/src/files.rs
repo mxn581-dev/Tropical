@@ -187,7 +187,8 @@ impl Files {
         if let Ok(obj) = parsed
             && let Some(files) = obj.get("tropical_files")
         {
-            let changes: BTreeMap<String, String> = serde_json::from_value(files.clone())?;
+            let changes: BTreeMap<String, String> = serde_json::from_value(files.clone())
+                .map_err(|_| anyhow::anyhow!("invalid proposal format"))?;
             for (name, data) in changes {
                 ensure!(
                     self.base.contains_key(&name) && data.len() <= 32768 && valid(&data),

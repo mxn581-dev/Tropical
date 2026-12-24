@@ -3,6 +3,7 @@ mod ui;
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use engine::{Request, open, run, writer};
+use std::io::IsTerminal;
 use tokio::sync::watch;
 use tropical_core::*;
 use uuid::Uuid;
@@ -38,6 +39,9 @@ enum Action {
         /// Query Codex rate windows via the native app server
         #[arg(long)]
         codex: bool,
+        /// Query first-party Claude login and plan
+        #[arg(long)]
+        claude: bool,
     },
     /// Persist a provider name or routing mode
     Route { value: String },
@@ -59,6 +63,9 @@ enum Action {
         reviewed: bool,
         #[arg(long)]
         message: Option<String>,
+        /// Permit Codex native read-only commands for this one explicit follow-up
+        #[arg(long,requires_all=["provider","message"])]
+        read_only_commands: bool,
     },
     /// Write local session state and event history as JSON to stdout
     Export { id: Option<Uuid> },
@@ -83,6 +90,8 @@ enum Action {
 }
 fn show(event: &Event) {
     match event {
+        Event::SessionStarted | Event::AssistantDelta(_) => (),
+        Event::RateWindow(w) => println!("{}", w.summary()),
         Event::AssistantMessage(s) => println!("{}", clean(s)),
         Event::CheckpointCreated(_) => println!("Checkpoint saved"),
         other => println!("{}", clean(&format!("{other:?}"))),
@@ -90,13 +99,39 @@ fn show(event: &Event) {
 }
 async fn submit(p: &Project, request: Request) -> Result<()> {
     let (tx, rx) = watch::channel(false);
-    let task = tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            let _ = tx.send(true);
+    // Some restricted environments block the socket wakeup used by Tokio's
+    // signal driver. Register before spawn and poll an atomic flag on Unix.
+    #[cfg(unix)]
+    let interrupt = {
+        use signal_hook::{
+            consts::{SIGINT, SIGTERM},
+            flag,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        for sig in [SIGINT, SIGTERM] {
+            flag::register(sig, stop.clone())?;
         }
-    });
-    let id = run(p, request, rx, show).await?;
-    task.abort();
+        async move {
+            while !stop.load(Ordering::Relaxed) {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let interrupt = tokio::signal::ctrl_c();
+    let work = run(p, request, rx, |_, e| show(e));
+    tokio::pin!(work);
+    let id = tokio::select! {
+        outcome=&mut work=>outcome?,
+        _=interrupt=>{
+            let _=tx.send(true);
+            work.await?
+        }
+    };
     println!("Session {id} · review with tropical diff {id}");
     Ok(())
 }
@@ -110,8 +145,8 @@ async fn main() -> Result<()> {
             p.save(true)?;
             println!("Created {} · all providers disabled", p.path().display());
         }
-        Some(Action::Doctor | Action::Providers) => tropical_providers::doctor().await,
-        None => ui::launch(p).await?,
+        Some(Action::Doctor | Action::Providers) => tropical_providers::doctor(&p.config).await,
+        None => ui::launch(p, None).await?,
         Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
         Some(Action::Run { provider, task }) => {
             submit(
@@ -121,6 +156,7 @@ async fn main() -> Result<()> {
                     provider,
                     message: Some(task),
                     reviewed: false,
+                    read_only_commands: false,
                 },
             )
             .await?
@@ -129,9 +165,18 @@ async fn main() -> Result<()> {
             id,
             provider,
             reviewed,
+            read_only_commands,
             message,
         }) => {
-            let id = open(&p)?.get(id)?.id;
+            let state = open(&p)?.get(id)?;
+            let id = state.id;
+            if state.status == "complete" && message.is_none() && provider.is_none() {
+                if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+                    return ui::launch(p, Some(id)).await;
+                }
+                println!("{}\nUse --message for a follow-up", state.summary());
+                return Ok(());
+            }
             submit(
                 &p,
                 Request {
@@ -139,6 +184,7 @@ async fn main() -> Result<()> {
                     provider,
                     message,
                     reviewed,
+                    read_only_commands,
                 },
             )
             .await?
@@ -149,15 +195,12 @@ async fn main() -> Result<()> {
             }
         }
         Some(Action::Status) => {
-            let s = open(&p)?.get(None)?;
-            println!(
-                "{} {} {:?} · {}\n{} proposed changes",
-                s.id,
-                s.status,
-                s.provider,
-                s.current,
-                s.files.proposed.len()
-            )
+            let db = open(&p)?;
+            if db.list()?.is_empty() {
+                println!("No sessions yet · tropical init or tropical run");
+            } else {
+                println!("{}", db.get(None)?.summary())
+            }
         }
         Some(Action::Route { value }) => {
             p.prepare()?;
@@ -169,31 +212,30 @@ async fn main() -> Result<()> {
                 p.config.router.mode, p.config.router.priority
             )
         }
-        Some(Action::Usage { antigravity, codex }) => {
-            if codex {
-                let windows = tropical_providers::codex_usage().await?;
-                let db = open(&p)?;
-                let _lock = writer(&p)?;
-                db.report(Provider::Codex, &windows)?;
-                println!("Codex windows {windows:?}");
-            }
-            if antigravity {
-                println!("{}", tropical_providers::antigravity_report("usage").await?);
+        Some(Action::Usage {
+            antigravity,
+            codex,
+            claude,
+        }) => {
+            let mut failed = false;
+            for (request, provider) in [
+                (codex, Provider::Codex),
+                (claude, Provider::Claude),
+                (antigravity, Provider::Antigravity),
+            ] {
+                if request {
+                    match native_usage(&p, provider).await {
+                        Ok(summary) => println!("{summary}"),
+                        Err(_) => {
+                            failed = true;
+                            eprintln!("{provider} · native report unavailable");
+                        }
+                    }
+                }
             }
             let db = open(&p)?;
-            for provider in ALL {
-                println!(
-                    "{provider}: {}, cooldown {:?}",
-                    db.balance(provider)?,
-                    db.cooldown(provider)?
-                )
-            }
-            if let Ok(s) = db.get(None) {
-                println!(
-                    "Latest session reported tokens (input, output) {:?}",
-                    s.usage
-                )
-            }
+            println!("{}", local_usage(&db, None)?);
+            ensure!(!failed, "one or more reports unavailable");
         }
         Some(Action::Export { id }) => {
             let db = open(&p)?;
@@ -223,6 +265,7 @@ async fn main() -> Result<()> {
                 s.status == "complete",
                 "only completed tasks can be applied"
             );
+            engine::verify(&p, &s)?;
             s.files.apply(&p.root, &p.config, &path, &approve)?;
             db.append(&mut s, Event::Applied(path))?;
         }
@@ -234,4 +277,62 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+async fn native_usage(p: &Project, provider: Provider) -> Result<String> {
+    use tropical_providers::*;
+    match provider {
+        Provider::Codex => {
+            let (mut summary, windows) = codex_usage().await?;
+            if windows.is_empty() {
+                summary.push_str(" · windows unknown")
+            } else {
+                let db = open(p)?;
+                let _guard = writer(p)?;
+                db.report(provider, &windows)?;
+                for w in windows {
+                    summary.push_str(&format!("\n{}", w.summary()));
+                }
+            }
+            Ok(summary)
+        }
+        Provider::Claude => {
+            let path = locate(provider).ok_or_else(|| anyhow::anyhow!("claude missing"))?;
+            let (mode, plan) = claude_status(&path).await?;
+            Ok(format!(
+                "claude · auth {mode} · plan {plan} · see native /usage for limits"
+            ))
+        }
+        Provider::Antigravity => antigravity_report("usage").await,
+        Provider::Qwen => {
+            Ok("qwen · auth and plan unknown · use native /usage for statistics".into())
+        }
+    }
+}
+fn local_usage(db: &Store, id: Option<Uuid>) -> Result<String> {
+    let mut lines = vec![];
+    for v in ALL {
+        let cooldown = match db.cooldown(v)? {
+            Some(Some(t)) => format!(" · cooldown until {t} Unix"),
+            Some(None) => " · reset unknown".into(),
+            None => String::new(),
+        };
+        lines.push(format!("{v} · {}{cooldown}", db.balance(v)?));
+    }
+    if let Ok(s) = db.get(id) {
+        for (v, windows) in s.windows {
+            for w in windows {
+                if w.reset.is_none_or(|t| t > now()) {
+                    lines.push(format!("{v} · session report · {}", w.summary()))
+                }
+            }
+        }
+        if s.usage.is_empty() {
+            lines.push("Session tokens unknown".into());
+        }
+        for (v, (input, output)) in s.usage {
+            lines.push(format!("{v} · session tokens {input} in · {output} out"))
+        }
+    }
+    Ok(lines.join("\n"))
 }

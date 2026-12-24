@@ -39,23 +39,38 @@ fn metadata(u: &mut Screen, p: &Project) -> Result<()> {
 }
 fn display(u: &mut Screen, event: Event) {
     match event {
+        Event::AssistantDelta(delta) => {
+            u.mood = Mood::Working;
+            u.preview.push_str(&delta);
+            u.refresh()
+        }
+        Event::Model(model) => {
+            u.active = format!("{} · {model}", u.active);
+            u.refresh()
+        }
+        Event::RateWindow(w) => u.say(w.summary()),
         Event::AssistantMessage(t) => {
+            u.preview.clear();
+            u.last_answer = clean(&t);
             u.mood = Mood::Working;
             u.say(t)
         }
         Event::ProviderChanged(p) => {
             u.active = p.to_string();
+            u.preview.clear();
+            u.usage = "Token counts unknown".into();
             u.mood = Mood::Thinking;
             u.say(format!("@ provider · {p}"))
         }
         Event::UsageUpdated { input, output } => {
-            u.usage = format!("Tokens {input} in · {output} out   /   balance unknown");
+            u.usage = format!("Tokens {input} in · {output} out");
             u.refresh()
         }
         Event::QuotaExhausted { kind, reset } => {
             u.mood = Mood::Switching;
             u.say(format!("! {kind:?} · reset {reset:?}"))
         }
+        Event::ProposalWithdrawn(path) => u.say(format!("- withdrawn {path}")),
         Event::FileModified(path) => u.say(format!("+ staged {path}")),
         Event::PermissionRequested(_) => u.say("! Native request blocked. No escalation."),
         Event::TaskCompleted => u.say("@ Turn complete · /diff to review"),
@@ -66,11 +81,12 @@ fn display(u: &mut Screen, event: Event) {
 
 const HELP: &str = "# Commands
 /provider [name]   /route [policy]   /models antigravity
-/status   /usage   /sessions   /resume [id]   /new
+/status   /usage [name]   /sessions   /switch [id]   /resume [id]   /new
 /checkpoint   /handoff   /context   /compact   /diff
 /clear   /settings   /exit
 Review changes with tropical diff and approve one path at a time using tropical apply.
-Up/down history · Ctrl-J newline · Ctrl-T tools · Esc cancel";
+Up/down history · Ctrl-J newline · Ctrl-T tools · Esc cancel
+Ctrl-Y insert last reply · Ctrl-A/E line start/end · PgUp/Dn scroll";
 async fn command(
     line: &str,
     u: &mut Screen,
@@ -85,15 +101,42 @@ async fn command(
         "/help" => u.say(HELP),
         "/new" => {
             *id = None;
+            *provider = None;
+            u.active = "no active provider".into();
+            u.last_answer.clear();
+            u.usage = "New session".into();
             u.clear();
             u.mood = Mood::Idle;
         }
         "/clear" => u.clear(),
         "/provider" if arg.is_empty() => u.say(u.providers.clone()),
         "/provider" => {
-            *provider = Some(arg.parse().map_err(anyhow::Error::msg)?);
-            u.active = arg.into();
-            u.say(format!("@ {arg} selected for initial routing"))
+            let next: Provider = arg.parse().map_err(anyhow::Error::msg)?;
+            ensure!(
+                p.config
+                    .providers
+                    .get(&next)
+                    .is_some_and(|a| a.enabled && a.subscription_confirmed),
+                "provider disabled or subscription unconfirmed"
+            );
+            ensure!(locate(next).is_some(), "provider missing");
+            if let Some(session) = *id {
+                let state = db.get(Some(session))?;
+                super::engine::verify(p, &state)?;
+                ensure!(
+                    super::engine::may_share(&p.config, &state, next),
+                    "cross-provider sharing disabled"
+                );
+            }
+            ensure!(
+                db.cooldown(next)?.is_none() && db.headroom(next)? != Some(0),
+                "provider on cooldown"
+            );
+            *provider = Some(next);
+            u.active = format!("{arg} next");
+            u.say(format!(
+                "@ {arg} selected · send a follow-up to continue with the same context"
+            ))
         }
         "/models" if arg == "antigravity" => {
             u.say(tropical_providers::antigravity_report("models").await?)
@@ -105,58 +148,58 @@ async fn command(
             p.config.router.select(arg)?;
             p.save(false)?;
             *provider = None;
+            u.active = "policy selection".into();
             metadata(u, p)?;
             u.say(format!("@ route {}", u.route))
         }
         "/settings" => u.say(format!("{}\n{}", p.path().display(), p.render()?)),
         "/sessions" => u.say(db.list()?.join("\n")),
         "/usage" => {
-            for v in ALL {
-                u.say(format!(
-                    "{v} · {} · cooldown {:?}",
-                    db.balance(v)?,
-                    db.cooldown(v)?
-                ))
+            if !arg.is_empty() {
+                u.say(super::native_usage(p, arg.parse().map_err(anyhow::Error::msg)?).await?);
+                metadata(u, p)?;
             }
-            if let Ok(s) = db.get(*id) {
-                u.say(format!("Reported tokens (in, out) {:?}", s.usage))
-            }
+            u.say(super::local_usage(&db, *id)?)
         }
-        "/resume" => {
+        "/resume" | "/switch" => {
             let s = db.get(if arg.is_empty() {
                 None
             } else {
                 Some(arg.parse()?)
             })?;
-            *id = Some(s.id);
-            for r in db
-                .history(s.id)?
-                .into_iter()
-                .rev()
-                .take(80)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-            {
-                display(u, r.event)
+            if cmd == "/switch" || *id != Some(s.id) {
+                *provider = None;
             }
-            if s.status != "complete" {
+            *id = Some(s.id);
+            u.clear();
+            u.last_answer.clear();
+            u.usage = "Session usage unknown".into();
+            u.active = "no active provider".into();
+            for r in db.tail(s.id)? {
+                if matches!(r.event, Event::TaskCompleted) {
+                    u.say("@ Previous turn completed")
+                } else {
+                    display(u, r.event)
+                }
+            }
+            u.mood = Mood::Idle;
+            u.say(s.summary());
+            if cmd == "/resume" && s.status != "complete" {
                 return Ok(Some(Request {
                     id: *id,
                     message: None,
                     provider: *provider,
                     reviewed: false,
+                    read_only_commands: false,
                 }));
             }
-            u.say("@ Loaded completed session · send a follow-up")
+            u.say("@ Session loaded · /context to inspect")
         }
         "/status" | "/checkpoint" | "/diff" | "/handoff" | "/context" | "/compact" => {
+            ensure!(id.is_some(), "No active session · /switch to load one");
             let mut s = db.get(*id)?;
             match cmd {
-                "/status" => u.say(format!(
-                    "{} · {} · {:?}\n{}",
-                    s.id, s.status, s.provider, s.current
-                )),
+                "/status" => u.say(s.summary()),
                 "/checkpoint" => {
                     let _lock = writer(p)?;
                     s = db.get(*id)?;
@@ -164,18 +207,19 @@ async fn command(
                     db.append(&mut s, Event::CheckpointCreated(hash))?;
                     u.say("@ Checkpoint saved")
                 }
-                "/diff" => u.say(format!(
-                    "{}\nReview with tropical diff {}",
-                    s.files.diff(),
-                    s.id
-                )),
+                "/diff" => {
+                    if s.files.proposed.is_empty() {
+                        u.say("No proposed changes")
+                    } else {
+                        let approval=s.files.approval()?;
+                        let diff=s.files.diff();
+                        u.say(format!("{diff}\nReview with tropical diff {}\nApproval {approval}",s.id))
+                    }
+                }
                 "/handoff" => u.say(s.handoff()?),
                 "/context" => u.say(format!(
-                    "{}\n{:?}\n{:?}\n{} bytes",
-                    s.objective,
-                    s.notes,
-                    s.files.base.keys(),
-                    s.handoff()?.len()
+                    "# Objective\n{}\n# Current\n{}\nFiles {:?}\nPending edits {:?}\nNotes {:?}\n{} bytes in handoff",
+                    s.objective,s.current,s.files.base.keys(),s.files.proposed.keys(),s.notes,s.handoff()?.len()
                 )),
                 _ => {
                     let _lock = writer(p)?;
@@ -194,13 +238,14 @@ async fn command(
                 message: Some(line.into()),
                 provider: *provider,
                 reviewed: false,
+                read_only_commands: false,
             }));
         }
     }
     Ok(None)
 }
 
-pub async fn launch(mut p: Project) -> Result<()> {
+pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "Interactive terminal required. Use tropical --help for CLI commands."
@@ -211,10 +256,21 @@ pub async fn launch(mut p: Project) -> Result<()> {
     metadata(&mut u, &p)?;
     let mut term = Terminal::start();
     let (mut id, mut provider) = (None, None);
+    if let Some(session) = load {
+        command(
+            &format!("/switch {session}"),
+            &mut u,
+            &mut p,
+            &mut id,
+            &mut provider,
+        )
+        .await?;
+    }
     let (tx, mut events) = mpsc::unbounded_channel();
     let mut busy = None::<(watch::Sender<bool>, tokio::task::JoinHandle<Result<Uuid>>)>;
     loop {
-        while let Ok(event) = events.try_recv() {
+        while let Ok((session, event)) = events.try_recv() {
+            id = Some(session);
             display(&mut u, event)
         }
         if busy
@@ -223,9 +279,11 @@ pub async fn launch(mut p: Project) -> Result<()> {
         {
             let (_, handle) = busy.take().unwrap();
             let outcome = handle.await?;
-            while let Ok(event) = events.try_recv() {
+            while let Ok((session, event)) = events.try_recv() {
+                id = Some(session);
                 display(&mut u, event)
             }
+            u.preview.clear();
             match outcome {
                 Ok(value) => {
                     id = Some(value);
@@ -233,7 +291,7 @@ pub async fn launch(mut p: Project) -> Result<()> {
                     u.say(format!("@ session {value}"))
                 }
                 Err(e) => {
-                    u.mood = if open(&p)?.get(None).is_ok_and(|s| s.status == "waiting") {
+                    u.mood = if open(&p)?.get(id).is_ok_and(|s| s.status == "waiting") {
                         Mood::Sleeping
                     } else {
                         Mood::Error
@@ -255,16 +313,23 @@ pub async fn launch(mut p: Project) -> Result<()> {
                 if line == "/exit" {
                     break;
                 }
-                p = Project::open()?;
+                p = match Project::open() {
+                    Ok(project) => project,
+                    Err(e) => {
+                        u.say(format!("! {e}"));
+                        continue;
+                    }
+                };
+                metadata(&mut u, &p)?;
                 match command(&line, &mut u, &mut p, &mut id, &mut provider).await {
                     Ok(Some(req)) => {
-                        let project = Project::open()?;
+                        let project = p.clone();
                         let (cancel, rx) = watch::channel(false);
                         let sender = tx.clone();
                         u.mood = Mood::Thinking;
                         let handle = tokio::spawn(async move {
-                            run(&project, req, rx, |e| {
-                                let _ = sender.send(e.clone());
+                            run(&project, req, rx, |session, e| {
+                                let _ = sender.send((session, e.clone()));
                             })
                             .await
                         });

@@ -24,25 +24,25 @@ pub fn locate(p: Provider) -> Option<PathBuf> {
             f.is_file() && f.canonicalize().is_ok_and(|v| !v.starts_with(&root))
         })
 }
-pub async fn doctor() {
+pub async fn doctor(config: &tropical_core::Config) {
     let mut tasks = vec![];
     for p in ALL {
+        let access = if has_api_override(p) {
+            "auth override blocked"
+        } else if config
+            .providers
+            .get(&p)
+            .is_some_and(|a| a.enabled && a.subscription_confirmed)
+        {
+            "enabled"
+        } else {
+            "off"
+        };
         tasks.push(tokio::spawn(async move {
             if let Some(f) = locate(p) {
-                let out = timeout(
-                    Duration::from_secs(8),
-                    Command::new(&f)
-                        .arg("--version")
-                        .current_dir(env::temp_dir())
-                        .kill_on_drop(true)
-                        .output(),
-                )
-                .await;
-                let version = out
+                let version = probe(&f, &["--version"], false)
+                    .await
                     .ok()
-                    .and_then(Result::ok)
-                    .filter(|o| o.status.success())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
                     .and_then(|s| {
                         s.split_whitespace()
                             .find(|w| {
@@ -52,7 +52,7 @@ pub async fn doctor() {
                     })
                     .unwrap_or_else(|| "unknown".into());
                 println!(
-                    "{p} {} version {version} · auth and quota unknown",
+                    "{p} {} version {version} · {access} · auth and quota unprobed",
                     tropical_core::clean(&f.display().to_string())
                 );
             } else {
@@ -68,23 +68,124 @@ mod process;
 pub use process::*;
 mod native;
 pub use native::*;
-pub async fn antigravity_report(report: &str) -> anyhow::Result<String> {
-    use anyhow::{Context, ensure};
-    let exe = locate(Provider::Antigravity).context("agy missing")?;
-    let out = timeout(
-        Duration::from_secs(10),
-        Command::new(exe)
-            .arg(report)
-            .current_dir(env::temp_dir())
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
-    ensure!(out.status.success(), "native quota report unavailable");
-    Ok(tropical_core::limit(
-        &tropical_core::clean(&String::from_utf8_lossy(&out.stdout)),
-        4096,
-    ))
-}
 mod quota;
 pub use quota::*;
+
+async fn probe(path: &std::path::Path, args: &[&str], stderr: bool) -> anyhow::Result<String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    let mut command = Command::new(path);
+    command
+        .args(args)
+        .current_dir(env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(if stderr {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stderr(if stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    let (mut child, _tree) = process::spawn(&mut command)?;
+    let result = timeout(Duration::from_secs(10), async {
+        let mut buf = Vec::new();
+        const MAX: u64 = 128 * 1024;
+        if stderr {
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .take(MAX)
+                .read_to_end(&mut buf)
+                .await?;
+        } else {
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .take(MAX)
+                .read_to_end(&mut buf)
+                .await?;
+        }
+        anyhow::ensure!(
+            buf.len() < MAX as usize && child.wait().await?.success(),
+            "native report unavailable"
+        );
+        Ok(String::from_utf8(buf)?)
+    })
+    .await;
+    let _ = child.kill().await;
+    result?
+}
+pub fn has_api_override(p: Provider) -> bool {
+    let keys: &[&str] = match p {
+        Provider::Codex => &["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"],
+        Provider::Claude => &[
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+            "CLAUDE_CODE_USE_FOUNDRY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ],
+        Provider::Antigravity => &[
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_GENAI_USE_VERTEXAI",
+            "ANTIGRAVITY_API_KEY",
+        ],
+        Provider::Qwen => &[
+            "DASHSCOPE_API_KEY",
+            "QWEN_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+        ],
+    };
+    keys.iter()
+        .any(|k| env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+pub async fn check_login(p: Provider, path: &std::path::Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !has_api_override(p),
+        "API or authentication override detected"
+    );
+    match p {
+        Provider::Claude => {
+            let (method, plan) = claude_status(path).await?;
+            anyhow::ensure!(
+                method == "claude.ai"
+                    && matches!(
+                        plan.as_str(),
+                        "pro" | "max" | "ultra" | "team" | "enterprise"
+                    ),
+                "Claude subscription login not established"
+            );
+        }
+        Provider::Codex => {
+            let status = probe(path, &["login", "status"], true).await?;
+            anyhow::ensure!(
+                status
+                    .lines()
+                    .any(|l| l.trim() == "Logged in using ChatGPT"),
+                "Codex ChatGPT login not established"
+            );
+        }
+        Provider::Antigravity => {
+            // agy documents that usage is unavailable with Gemini API key auth.
+            let v = quota::agy_usage(path).await?;
+            anyhow::ensure!(
+                !quota::individual(&v)
+                    && v["command"]["data"]["groups"]
+                        .as_array()
+                        .is_some_and(|groups| !groups.is_empty()),
+                "Antigravity subscription not established"
+            );
+        }
+        Provider::Qwen => (),
+    }
+    Ok(())
+}

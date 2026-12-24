@@ -1,0 +1,95 @@
+[
+  {
+    "tropical_session": "e6184cb4-eb9a-4f95-a26f-06e420b8ac20",
+    "final_status": "interrupted",
+    "events": [
+      [1798080100, "SessionStarted"],
+      [1798080100, "UserMessage"],
+      [1798080100, "ProviderChanged", "qwen"],
+      [1798080103, "Model", "qwen4-max"],
+      [1798080103, "NativeSession"],
+      [1798080105, "AssistantMessage"],
+      [1798080105, "UsageUpdated", {"input": 0, "output": 0}],
+      [1798080105, "TaskFailed", "Unknown"],
+      [1798080105, "SessionInterrupted"]
+    ]
+  },
+  {
+    "tropical_session": "11d70ccd-55b4-4de9-8b75-d6d5d0670cd7",
+    "final_status": "interrupted",
+    "events": [
+      [1798080115, "SessionStarted"],
+      [1798080115, "UserMessage"],
+      [1798080115, "ProviderChanged", "claude"],
+      [1798080116, "Model", "claude-opus-5-5"],
+      [1798080116, "NativeSession"],
+      [1798080118, "AssistantMessage"],
+      [1798080118, "UsageUpdated", {"input": 2, "output": 201}],
+      [1798080119, "FileModified", "low.py"],
+      [1798080119, "ProposedDiff"],
+      [1798080119, "TaskCompleted"],
+      [1798080126, "UserMessage"],
+      [1798080126, "CheckpointCreated", "af1151618858053d133d0570998fe612d0ab66f9a7f0caa048ff92afe13ba03c"],
+      [1798080126, "ProviderChanged", "codex"],
+      [1798080127, "NativeSession"],
+      [1798080131, "AssistantMessage"],
+      [1798080131, "UsageUpdated", {"input": 10234, "output": 72}],
+      [1798080132, "FileModified", "high.py"],
+      [1798080132, "ProposedDiff"],
+      [1798080132, "TaskCompleted"],
+      [1798080136, "Applied", "low.py"],
+      [1798080136, "Applied", "high.py"],
+      [1798080143, "UserMessage"],
+      [1798080143, "ProviderChanged", "codex"],
+      [1798080143, "ReadOnlyCommandsAllowed"],
+      [1798080144, "NativeSession"],
+      [1798080148, "AssistantMessage"],
+      [1798080149, "ToolStarted"],
+      [1798080149, "ToolCompleted"],
+      [1798080149, "CommandExecuted", "/bin/bash -c 'python3 -B test.py' [exit 0]"],
+      [1798080151, "AssistantMessage"],
+      [1798080151, "UsageUpdated", {"input": 20871, "output": 93}],
+      [1798080152, "TaskCompleted"],
+      [1798080168, "UserMessage"],
+      [1798080168, "CheckpointCreated", "e5e2e1f79b02d3a7869fc75464b0f6ea9e69c071b5263c94a6da208f8eabc350"],
+      [1798080168, "ProviderChanged", "claude"],
+      [1798080168, "Model", "claude-opus-5-5"],
+      [1798080168, "NativeSession"],
+      [1798080170, "AssistantMessage"],
+      [1798080170, "UsageUpdated", {"input": 2, "output": 32}],
+      [1798080171, "TaskCompleted"],
+      [1798080755, "UserMessage"],
+      [1798080755, "ProviderChanged", "claude"],
+      [1798080755, "Model", "claude-opus-5-5"],
+      [1798080755, "NativeSession"],
+      [1798080758, "AssistantMessage"],
+      [1798080758, "UsageUpdated", {"input": 2, "output": 129}],
+      [1798080758, "TaskFailed", "Cancelled"],
+      [1798080758, "SessionInterrupted"]
+    ]
+  },
+  {
+    "tropical_session": "f11f7110-7469-451c-a3b9-29c4c26b8917",
+    "final_status": "interrupted",
+    "events": [
+      [1798080188, "SessionStarted"],
+      [1798080188, "UserMessage"],
+      [1798080188, "ProviderChanged", "claude"],
+      [1798080188, "Model", "claude-opus-5-5"],
+      [1798080188, "NativeSession"],
+      [1798080189, "TaskFailed", "Cancelled"],
+      [1798080189, "SessionInterrupted"]
+    ]
+  },
+  {
+    "tropical_session": "e3e6d439-1ac1-4388-a75a-33b7404d338b",
+    "final_status": "interrupted",
+    "events": [
+      [1798080189, "SessionStarted"],
+      [1798080189, "UserMessage"],
+      [1798080189, "ProviderChanged", "codex"],
+      [1798080189, "TaskFailed", "Cancelled"],
+      [1798080189, "SessionInterrupted"]
+    ]
+  }
+]

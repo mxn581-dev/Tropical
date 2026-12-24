@@ -99,6 +99,7 @@ impl Default for Config {
         }
     }
 }
+#[derive(Clone)]
 pub struct Project {
     pub root: PathBuf,
     pub dir: PathBuf,

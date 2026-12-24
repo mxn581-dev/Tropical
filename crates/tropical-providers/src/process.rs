@@ -19,6 +19,9 @@ pub struct Stream {
     pub failure: Option<Failure>,
     pub reset: Option<u64>,
     pub text: bool,
+    pub model: Option<String>,
+    pub pending: String,
+    pub weekly_diagnostic: bool,
 }
 pub struct Job<'a> {
     pub exe: &'a Path,
@@ -40,28 +43,7 @@ pub async fn execute(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(target_os = "linux")]
-    {
-        let parent = std::process::id();
-        // SAFETY: use only async-signal-safe syscalls between fork and exec.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
-                    || libc::getppid() as u32 != parent
-                {
-                    libc::_exit(125)
-                }
-                Ok(())
-            });
-        }
-    }
-    let mut child = command.spawn()?;
-    #[cfg(windows)]
-    let group = contain(&child)?;
-    #[cfg(unix)]
-    let pid = child.id().unwrap_or_default();
+    let (mut child, _tree) = spawn(&mut command)?;
     let mut stdin = child.stdin.take().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap().take(8 * 1024 * 1024));
     let input = adapter.input(job.prompt);
@@ -92,7 +74,11 @@ pub async fn execute(
                 return Ok(Some(Failure::Malformed));
             }
             for event in adapter.translate(&v, &mut stream) {
+                let deny = matches!(event, Event::PermissionRequested(_));
                 emit(event)?;
+                if deny {
+                    return Ok(Some(Failure::Denied));
+                }
             }
         }
         let delivered = (&mut writer).await?.is_ok();
@@ -105,7 +91,7 @@ pub async fn execute(
         }
         Ok::<_, anyhow::Error>(if !status.success() {
             Some(stream.failure.unwrap_or(Failure::Unknown))
-        } else if !stream.completed && stream.failure.is_none() {
+        } else if (!stream.completed || !stream.text) && stream.failure.is_none() {
             Some(Failure::Unknown)
         } else {
             stream.failure
@@ -117,15 +103,6 @@ pub async fn execute(
     r=work=>r
     };
     writer.abort();
-    #[cfg(unix)]
-    if pid > 0 {
-        // The child is its own process group leader. Also stop descendants retaining pipes.
-        unsafe {
-            libc::kill(-(pid as i32), libc::SIGKILL);
-        }
-    }
-    #[cfg(windows)]
-    drop(group);
     let _ = child.kill().await;
     stream.failure = result?;
     Ok(stream)
@@ -191,4 +168,48 @@ fn contain(child: &tokio::process::Child) -> std::io::Result<std::os::windows::i
         }
         Ok(owner)
     }
+}
+
+// Keep the group guard alive even when a future is dropped during cancellation.
+#[cfg(unix)]
+pub(crate) struct Tree(u32);
+#[cfg(unix)]
+impl Drop for Tree {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            // SAFETY: this is the process group created below, never our own.
+            unsafe {
+                libc::kill(-(self.0 as i32), libc::SIGKILL);
+            }
+        }
+    }
+}
+#[cfg(windows)]
+pub(crate) type Tree = std::os::windows::io::OwnedHandle;
+
+pub(crate) fn spawn(command: &mut Command) -> anyhow::Result<(tokio::process::Child, Tree)> {
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id();
+        // SAFETY: use only async-signal-safe syscalls between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                    || libc::getppid() as u32 != parent
+                {
+                    libc::_exit(125)
+                }
+                Ok(())
+            });
+        }
+    }
+
+    let child = command.kill_on_drop(true).spawn()?;
+    #[cfg(windows)]
+    let tree = contain(&child)?;
+    #[cfg(unix)]
+    let tree = Tree(child.id().unwrap_or_default());
+    Ok((child, tree))
 }

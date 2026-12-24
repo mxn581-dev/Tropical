@@ -1,17 +1,17 @@
 //! Optional, short-lived Codex app-server connection for window reports.
-use crate::locate;
+use crate::{locate, probe, process};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
     time::timeout,
 };
 use tropical_core::{Provider, Window};
 
-async fn reply(reader: &mut (impl AsyncRead + Unpin), id: u8) -> Result<Value> {
-    let mut reader = BufReader::new(reader.take(512 * 1024));
+async fn reply(reader: &mut (impl AsyncBufRead + Unpin), id: u8) -> Result<Value> {
+    let mut reader = reader.take(512 * 1024);
     let mut buf = String::new();
     loop {
         buf.clear();
@@ -50,26 +50,40 @@ fn windows(v: &Value) -> Result<Vec<Window>> {
     Ok(out)
 }
 
-pub async fn codex_usage() -> Result<Vec<Window>> {
-    let mut child = Command::new(locate(Provider::Codex).context("codex missing")?)
+pub async fn codex_usage() -> Result<(String, Vec<Window>)> {
+    let mut command = Command::new(locate(Provider::Codex).context("codex missing")?);
+    command
         .args(["app-server", "--stdio"])
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .stderr(Stdio::null());
+    let (mut child, _tree) = process::spawn(&mut command)?;
     let request = async {
         let mut sink = child.stdin.take().context("no stdin")?;
-        let mut source = child.stdout.take().context("no stdout")?;
+        let mut source = BufReader::new(child.stdout.take().context("no stdout")?);
         let init = json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"tropical","title":"Tropical","version":env!("CARGO_PKG_VERSION")}}});
         sink.write_all(format!("{init}\n").as_bytes()).await?;
         reply(&mut source, 1).await?;
-        sink.write_all(
-            b"{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n",
-        )
-        .await?;
-        windows(&reply(&mut source, 2).await?)
+        let account = json!({"id":2,"method":"account/read","params":{"refreshToken":false}});
+        let ready = json!({"method":"initialized"});
+        sink.write_all(format!("{ready}\n{account}\n").as_bytes())
+            .await?;
+        let result = reply(&mut source, 2).await?;
+        let a = &result["account"];
+        let mode = label(&a["type"]);
+        let plan = label(&a["planType"]);
+        let summary = format!("codex · auth {mode} · plan {plan}");
+        if mode != "chatgpt" {
+            return Ok::<_, anyhow::Error>((summary, vec![]));
+        }
+        let query = json!({"id":3,"method":"account/rateLimits/read"});
+        sink.write_all(format!("{query}\n").as_bytes()).await?;
+        let report = reply(&mut source, 3).await;
+        Ok((
+            summary,
+            report.and_then(|r| windows(&r)).unwrap_or_default(),
+        ))
     };
     let result = timeout(Duration::from_secs(10), request).await;
     let _ = child.kill().await;
@@ -82,4 +96,87 @@ fn incomplete_window() {
     assert_eq!(report.len(), 1);
     assert_eq!(report[0].reset, None);
     assert!(windows(&json!({})).is_err())
+}
+
+fn label(v: &Value) -> String {
+    v.as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+        })
+        .unwrap_or("unknown")
+        .into()
+}
+
+pub async fn claude_status(path: &std::path::Path) -> Result<(String, String)> {
+    let raw = probe(path, &["--restricted", "auth", "status", "--json"], false).await?;
+    let v: Value = serde_json::from_str(&raw)?;
+    ensure!(
+        v["loggedIn"] == true && v["apiProvider"] == "firstParty" && v["apiKeySource"].is_null(),
+        "first-party login unavailable"
+    );
+    Ok((label(&v["authMethod"]), label(&v["subscriptionType"])))
+}
+pub(crate) async fn agy_usage(path: &std::path::Path) -> Result<Value> {
+    Ok(serde_json::from_str(
+        &probe(path, &["usage", "--json"], false).await?,
+    )?)
+}
+pub(crate) fn individual(v: &Value) -> bool {
+    v["command"]["data"]["description"]
+        .as_str()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("individual tier"))
+}
+fn agy_windows(v: &Value) -> Result<String> {
+    let data = &v["command"]["data"];
+    let groups = data["groups"].as_array().context("missing quota groups")?;
+    let mut lines = vec![];
+    for group in groups {
+        for b in group["buckets"].as_array().into_iter().flatten() {
+            let remaining = b["remaining_fraction"]
+                .as_f64()
+                .filter(|n| (0.0..=1.0).contains(n))
+                .map(|n| format!("{:.1}%", n * 100.0))
+                .unwrap_or("unknown".into());
+            let reset = b["reset_time"]
+                .as_str()
+                .filter(|s| {
+                    s.len() <= 40
+                        && s.bytes()
+                            .all(|c| c.is_ascii_digit() || b"-TZ.:+".contains(&c))
+                })
+                .unwrap_or("unknown");
+            let group = tropical_core::limit(
+                &tropical_core::clean(group["name"].as_str().unwrap_or("unknown")),
+                64,
+            );
+            lines.push(format!(
+                "{group} · {} · {remaining} remaining · reset {reset}",
+                label(&b["window"])
+            ));
+        }
+    }
+    ensure!(!lines.is_empty(), "no visible Antigravity windows");
+    let tier = if individual(v) {
+        "Individual"
+    } else {
+        "unknown"
+    };
+    Ok(format!(
+        "antigravity · tier {tier} · auth unknown\n{}",
+        lines.join("\n")
+    ))
+}
+pub async fn antigravity_report(report: &str) -> Result<String> {
+    let exe = locate(Provider::Antigravity).context("agy missing")?;
+    match report {
+        "models" => Ok(tropical_core::limit(
+            &tropical_core::clean(&probe(&exe, &["models"], false).await?),
+            4096,
+        )),
+        "usage" => agy_windows(&agy_usage(&exe).await?),
+        _ => bail!("unsupported native report"),
+    }
 }

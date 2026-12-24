@@ -71,21 +71,24 @@ fn coco(m: Mood, small: bool) -> Vec<Line<'static>> {
     lines
 }
 fn markdown(line: &str, code: &mut bool) -> Line<'static> {
-    if line.starts_with("```") {
+    if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
         *code = !*code;
         return Line::from(span(line, MUTED));
     }
     if *code {
+        if line.trim_start().starts_with('#') || line.trim_start().starts_with("//") {
+            return Line::from(span(line, MUTED).italic());
+        }
         return Line::from(
-            line.split_inclusive(' ')
+            line.split_inclusive([' ', '(', ')', ':', ',', '='])
                 .map(|word| {
                     span(
                         word,
-                        match word.trim() {
+                        match word.trim().trim_end_matches(['(', ')', ',', ':', '=']) {
                             "fn" | "pub" | "impl" | "struct" | "def" | "if" | "for" | "let"
-                            | "mut" | "return" | "use" | "class" | "const" | "import" | "match" => {
-                                MANGO
-                            }
+                            | "mut" | "return" | "use" | "class" | "const" | "import" | "match"
+                            | "async" | "await" | "else" | "from" | "function" | "export"
+                            | "while" | "true" | "false" | "None" => MANGO,
                             w if w.starts_with('"') || w.starts_with('\'') => MINT,
                             _ => PAPER,
                         },
@@ -100,24 +103,37 @@ fn markdown(line: &str, code: &mut bool) -> Line<'static> {
     if line.starts_with('+') || line.starts_with('>') {
         return Line::from(span(line, MINT));
     }
-    if line.starts_with('!') || line.starts_with('-') {
+    if line.starts_with('!') || (line.starts_with('-') && !line.starts_with("- ")) {
         return Line::from(span(line, CORAL));
     }
     if line.starts_with('@') {
         return Line::from(span(line, MANGO));
     }
-    Line::from(
-        line.split("**")
-            .enumerate()
-            .map(|(i, s)| {
-                if i % 2 == 1 {
-                    span(s, PAPER).bold()
-                } else {
-                    span(s, PAPER)
-                }
-            })
-            .collect::<Vec<_>>(),
-    )
+    let mut spans = vec![];
+    let mut rest = line;
+    while !rest.is_empty() {
+        let code = rest.find('`').unwrap_or(usize::MAX);
+        let strong = rest.find("**").unwrap_or(usize::MAX);
+        let start = code.min(strong);
+        if start == usize::MAX {
+            spans.push(span(rest, PAPER));
+            break;
+        }
+        let delim = if code < strong { "`" } else { "**" };
+        let tail = &rest[start + delim.len()..];
+        let Some((inner, next)) = tail.split_once(delim) else {
+            spans.push(span(rest, PAPER));
+            break;
+        };
+        spans.push(span(&rest[..start], PAPER));
+        spans.push(if code < strong {
+            span(inner, MANGO).bg(color(PANEL))
+        } else {
+            span(inner, PAPER).bold()
+        });
+        rest = next;
+    }
+    Line::from(spans)
 }
 fn panel(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), r)
@@ -140,7 +156,17 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         horizontal: 2,
         vertical: 1,
     });
-    let input_rows = (u.input.lines().count().max(1) as u16 + 2).min(6);
+    let before = format!("> {}▏", &u.input[..u.cursor]);
+    let editor = format!("{before}{}", &u.input[u.cursor..]);
+    let width = area.width.saturating_sub(2);
+    let rows = |text: &str| {
+        Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .line_count(width)
+    };
+    let input_rows = (rows(&editor) as u16 + 2)
+        .min(7)
+        .min(area.height.saturating_sub(5));
     let [head, body, bar, input, footer] = Layout::vertical([
         C::Length(2),
         C::Min(1),
@@ -164,7 +190,7 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         ]),
         head,
     );
-    if u.lines.is_empty() {
+    if u.lines.is_empty() && u.preview.is_empty() {
         let small = body.width < 70 || body.height < 13;
         let [a, b] =
             Layout::horizontal([C::Length(if small { 15 } else { 27 }), C::Min(8)]).areas(body);
@@ -191,12 +217,14 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         panel(f, b, lines);
     } else {
         let mut code = false;
-        let lines = u
+        let mut lines = u
             .lines
             .iter()
             .filter(|(tool, _)| !*tool || u.tools)
             .map(|(_, text)| markdown(text, &mut code))
             .collect::<Vec<_>>();
+        let preview = tropical_core::clean(&u.preview);
+        lines.extend(preview.lines().map(|line| markdown(line, &mut code)));
         let body = if body.width > 96 && body.height > 8 {
             let [a, b] = Layout::horizontal([C::Length(15), C::Min(20)]).areas(body);
             panel(f, a, coco(u.mood, true));
@@ -221,21 +249,22 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         bar,
     );
     f.render_widget(Block::new().bg(color(PANEL)), input);
-    let hint = if u.input.is_empty() {
-        "Ask a question or type /help"
-    } else {
-        &u.input
-    };
     let inner = input.inner(Margin {
         horizontal: 1,
         vertical: 1,
     });
-    scroll(
-        f,
+    let top = rows(&before).saturating_sub(inner.height as usize);
+    let (hint, tint) = if u.input.is_empty() {
+        ("> Ask a question or type /help", MUTED)
+    } else {
+        (editor.as_str(), MINT)
+    };
+    f.render_widget(
+        Paragraph::new(hint)
+            .wrap(Wrap { trim: false })
+            .scroll((top as u16, 0))
+            .style(Style::default().fg(color(tint))),
         inner,
-        Paragraph::new(format!("> {hint} ▏"))
-            .style(Style::default().fg(color(if u.input.is_empty() { MUTED } else { MINT }))),
-        0,
     );
     f.render_widget(
         Line::from(span(

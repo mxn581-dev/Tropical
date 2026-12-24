@@ -12,6 +12,7 @@ impl Adapter for Native {
                 "--sandbox",
                 "read-only",
                 "--ephemeral",
+                "--ignore-user-config",
                 "--skip-git-repo-check",
                 "--web-search",
                 "disabled",
@@ -21,9 +22,11 @@ impl Adapter for Native {
             ],
             Provider::Claude => vec![
                 "-p",
+                "--restricted",
                 "--output-format",
                 "stream-json",
                 "--verbose",
+                "--include-partial-messages",
                 "--tools",
                 "",
                 "--permission-mode",
@@ -46,6 +49,8 @@ impl Adapter for Native {
                 "--output-format",
                 "stream-json",
                 "--safe-mode",
+                "--auth-type",
+                "qwen-subscription",
                 "--approval-mode",
                 "plan",
                 "--max-tool-calls",
@@ -63,22 +68,69 @@ impl Adapter for Native {
     }
     fn translate(&self, v: &Value, s: &mut Stream) -> Vec<E> {
         let mut out = vec![];
+        if s.completed {
+            s.failure = Some(F::Malformed);
+            return out;
+        }
+        if matches!(string(&v["type"]), "permission_request" | "control_request") {
+            s.failure = Some(F::Denied);
+            return vec![E::PermissionRequested("native request denied".into())];
+        }
+        if let Some(model) = (match string(&v["type"]) {
+            "system" if v["subtype"] == "init" => v["model"].as_str(),
+            "assistant" => v["message"]["model"].as_str(),
+            _ if v["event"] == "init" => v["init"]["model"].as_str(),
+            _ => None,
+        })
+        .filter(|m| {
+            !m.is_empty()
+                && m.len() <= 128
+                && m.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._-/:".contains(&c))
+        }) && s.model.as_deref() != Some(model)
+        {
+            s.model = Some(model.into());
+            out.push(E::Model(model.into()));
+        }
         if self.0 == Provider::Antigravity {
             match string(&v["event"]) {
                 "init" => out.push(E::NativeSession(string(&v["conversation_id"]).into())),
                 "step_update" => {
                     let step = &v["step_update"];
-                    if step["step_type"] == "agent_response" {
-                        message(s, &step["text_delta"], &mut out)
+                    if step["step_type"] == "tool" {
+                        let Some(index) = step["step_index"].as_u64() else {
+                            s.failure = Some(F::Malformed);
+                            return out;
+                        };
+                        let id = format!("step-{index}");
+                        if step["tool_name"] == "ask_permission" {
+                            s.failure = Some(F::Denied);
+                            out.push(E::PermissionRequested("native request denied".into()));
+                        } else if step["state"] == "DONE" {
+                            out.push(E::ToolCompleted(id));
+                            let info = &step["tool_info"];
+                            if step["tool_name"] == "run_command"
+                                && let Some(cmd) = info["parameters"]["CommandLine"].as_str()
+                            {
+                                out.push(E::CommandExecuted(format!("{cmd} [exit unknown]")));
+                            }
+                        } else {
+                            out.push(E::ToolStarted(id))
+                        }
+                    } else if step["step_type"] == "agent_response" {
+                        let delta = string(&step["text_delta"]);
+                        s.pending.push_str(delta);
+                        if !delta.is_empty() {
+                            out.push(E::AssistantDelta(delta.into()))
+                        }
                     }
                 }
                 "result" => {
                     let r = &v["result"];
                     if r["status"] == "SUCCESS" {
                         s.completed = true;
-                        if !s.text {
-                            message(s, &r["response"], &mut out)
-                        }
+                        let text = r["response"].as_str().unwrap_or(&s.pending).to_owned();
+                        message(s, &Value::String(text), &mut out);
                     } else {
                         fail(s, &r["error"], r)
                     }
@@ -89,36 +141,47 @@ impl Adapter for Native {
             return out;
         }
         match string(&v["type"]) {
-            "permission_request" | "control_request" => {
-                out.push(E::PermissionRequested("native request denied".into()));
-                s.failure = Some(F::Denied)
+            "stream_event"
+                if self.0 == Provider::Claude
+                    && v["event"]["type"] == "content_block_delta"
+                    && v["event"]["delta"]["type"] == "text_delta" =>
+            {
+                out.push(E::AssistantDelta(
+                    string(&v["event"]["delta"]["text"]).into(),
+                ))
             }
-            "thread.started" => out.push(E::NativeSession(string(&v["thread_id"]).into())),
+            "thread.started" if self.0 == Provider::Codex => {
+                out.push(E::NativeSession(string(&v["thread_id"]).into()))
+            }
             "system" if v["subtype"] == "init" => {
                 out.push(E::NativeSession(string(&v["session_id"]).into()))
             }
+            "error"
+                if self.0 == Provider::Codex
+                    && string(&v["message"]).starts_with("Reconnecting...")
+                    && v["error"].is_null() => {}
             "turn.failed" | "error" => fail(s, &v["error"], v),
-            "turn.completed" => {
+            "turn.completed" if self.0 == Provider::Codex => {
                 s.completed = true;
                 usage(&v["usage"], &mut out)
             }
-            "item.started" | "item.completed" => {
+            "item.started" | "item.completed" if self.0 == Provider::Codex => {
                 let item = &v["item"];
                 let done = v["type"] == "item.completed";
                 let id = string(&item["id"]).to_owned();
                 match string(&item["type"]) {
                     "agent_message" if done => message(s, &item["text"], &mut out),
                     "command_execution" | "file_change" | "mcp_tool_call" | "web_search" => {
+                        if id.is_empty() {
+                            s.failure = Some(F::Malformed);
+                            return out;
+                        }
                         if done {
                             out.push(E::ToolCompleted(id));
-                            if let Some(cmd) = item["command"].as_str() {
-                                out.push(E::CommandExecuted(format!(
-                                    "{cmd} [exit {}]",
-                                    item["exit_code"]
-                                )))
-                            }
-                            for c in list(&item["changes"]) {
-                                out.push(E::FileModified(string(&c["path"]).into()))
+                            if let Some(cmd) = item["command"].as_str()
+                                && let Some(exit) = item["exit_code"].as_i64()
+                            {
+                                out.push(E::CommandExecuted(format!("{cmd} [exit {exit}]")))
                             }
                         } else {
                             out.push(E::ToolStarted(id))
@@ -127,24 +190,46 @@ impl Adapter for Native {
                     _ => (),
                 }
             }
-            "rate_limit_event" if v["rate_limit_info"]["status"] == "rejected" => {
+            "rate_limit_event" if self.0 == Provider::Claude => {
                 let r = &v["rate_limit_info"];
                 let kind = match string(&r["rateLimitType"]) {
                     "seven_day" => F::Weekly,
                     "five_hour" => F::Quota,
                     _ => F::RateLimit,
                 };
-                s.reset = r["resetsAt"].as_u64();
-                set_error(s, kind);
+                let reset = r["resetsAt"].as_u64();
+                if kind.exhausted()
+                    && let Some(fraction) = r["utilization"]
+                        .as_f64()
+                        .filter(|n| (0.0..=1.0).contains(n))
+                {
+                    out.push(E::RateWindow(tropical_core::Window {
+                        used: (fraction * 100.0).round() as u64,
+                        minutes: Some(if kind == F::Weekly { 10080 } else { 300 }),
+                        reset,
+                    }));
+                }
+                if r["status"] == "rejected" {
+                    s.reset = reset;
+                    set_error(s, kind);
+                }
             }
-            "assistant" | "user" => {
+            "assistant" | "user" if self.0 != Provider::Codex => {
                 if !v["error"].is_null() {
                     fail(s, &v["error"], v)
                 }
                 for block in list(&v["message"]["content"]) {
                     match string(&block["type"]) {
                         "text" if v["type"] == "assistant" && v["error"].is_null() => {
-                            message(s, &block["text"], &mut out)
+                            let text = string(&block["text"]);
+                            if self.0 == Provider::Qwen && text.starts_with("[API Error:") {
+                                // The CLI can put request identifiers in this diagnostic. Require
+                                // a matching error result with zero usage before classifying it.
+                                s.weekly_diagnostic = text
+                                    .starts_with("[API Error: You've used up your weekly credits.");
+                            } else {
+                                message(s, &block["text"], &mut out)
+                            }
                         }
                         "tool_use" => out.push(E::ToolStarted(string(&block["id"]).into())),
                         "tool_result" => {
@@ -154,12 +239,25 @@ impl Adapter for Native {
                     }
                 }
             }
-            "result" => {
+            "result" if self.0 != Provider::Codex => {
                 if v["is_error"] == true || v["subtype"].as_str().is_some_and(|t| t != "success") {
-                    fail(s, &v["error"], &v["result"])
+                    fail(s, &v["error"], &v["result"]);
+                    if self.0 == Provider::Qwen
+                        && s.weekly_diagnostic
+                        && !s.text
+                        && v["is_error"] == true
+                        && v["usage"]["input_tokens"] == 0
+                        && v["usage"]["output_tokens"] == 0
+                    {
+                        set_error(s, F::Weekly)
+                    }
                 } else if v["subtype"] == "success" || v["is_error"] == false {
                     s.completed = true;
-                    if !s.text {
+                    if self.0 == Provider::Qwen
+                        && (s.weekly_diagnostic || string(&v["result"]).starts_with("[API Error:"))
+                    {
+                        set_error(s, F::Unknown);
+                    } else if !s.text {
                         message(s, &v["result"], &mut out)
                     }
                 }
@@ -210,18 +308,13 @@ fn fail(s: &mut Stream, err: &Value, outer: &Value) {
     let kind = match code {
         "usage_limit_reached" | "usageLimitExceeded" | "subscription_quota_exhausted" => F::Quota,
         "weekly_limit_reached" => F::Weekly,
-        "rate_limit" | "rate_limit_exceeded" => F::RateLimit,
-        "authentication_failed" | "unauthorized" => F::Auth,
+        "rate_limit" | "rate_limit_error" | "rate_limit_exceeded" => F::RateLimit,
+        "authentication_failed" | "authentication_error" | "unauthorized" => F::Auth,
         "permission_denied" => F::Denied,
         "network_error" => F::Network,
         "overloaded_error" | "service_unavailable" => F::Outage,
         "context_length_exceeded" => F::Context,
         "invalid_request_error" => F::Invalid,
-        _ if msg.starts_with("you've hit your usage limit.")
-            || msg.starts_with("you’ve hit your usage limit.") =>
-        {
-            F::Quota
-        }
         _ if msg.contains("rate limit") || msg.contains("429") => F::RateLimit,
         _ if msg.contains("authentication") || msg.contains("401") => F::Auth,
         _ if msg.contains("permission denied") => F::Denied,
@@ -273,9 +366,44 @@ fn agy_deltas_and_completion() {
     let mut s = Stream::default();
     assert!(a.input("hi").ends_with('\n'));
     let event = serde_json::json!({"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"yes"}});
-    assert_eq!(a.translate(&event, &mut s).len(), 1);
+    assert!(matches!(
+        &a.translate(&event, &mut s)[..],
+        [E::AssistantDelta(_)]
+    ));
     let result =
         serde_json::json!({"event":"result","result":{"status":"SUCCESS","response":"yes"}});
-    assert!(a.translate(&result, &mut s).is_empty());
+    assert_eq!(a.translate(&result, &mut s).len(), 1);
     assert!(s.completed);
+}
+
+#[test]
+fn qwen_weekly_needs_failure_and_zero_usage() {
+    use serde_json::json;
+    let adapter = Native(Provider::Qwen);
+    for (error, input, weekly) in [(true, 0, true), (true, 1, false), (false, 0, false)] {
+        let mut s = Stream::default();
+        let data = json!({"type":"assistant","message":{"content":[{"type":"text","text":"[API Error: You've used up your weekly credits. (request_id: private)]"}]}});
+        assert!(adapter.translate(&data, &mut s).is_empty());
+        assert_eq!(s.failure, None);
+        adapter.translate(&json!({"type":"result","is_error":error,"usage":{"input_tokens":input,"output_tokens":0}}),&mut s);
+        assert_eq!(s.failure == Some(F::Weekly), weekly);
+    }
+}
+#[test]
+fn agy_tools_do_not_record_output() {
+    use serde_json::json;
+    let a = Native(Provider::Antigravity);
+    let mut s = Stream::default();
+    let events=a.translate(&json!({"event":"step_update","step_update":{"step_index":2,"step_type":"tool","tool_name":"run_command","state":"DONE","tool_info":{"parameters":{"CommandLine":"python3 test.py"},"output":"PRIVATE"}}}),&mut s);
+    assert!(matches!(
+        &events[..],
+        [E::ToolCompleted(_), E::CommandExecuted(_)]
+    ));
+    assert!(!format!("{events:?}").contains("PRIVATE"));
+}
+#[test]
+fn prose_cannot_authorize_switch() {
+    let mut s = Stream::default();
+    Native(Provider::Codex).translate(&serde_json::json!({"type":"turn.failed","error":{"message":"You've hit your usage limit. Example error"}}),&mut s);
+    assert_eq!(s.failure, Some(F::Unknown));
 }
