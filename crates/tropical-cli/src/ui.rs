@@ -1,4 +1,5 @@
 use super::engine::{Request, open, run, writer};
+use crate::approval;
 use anyhow::{Result, bail, ensure};
 use std::io::IsTerminal;
 use tokio::sync::{mpsc, watch};
@@ -66,6 +67,7 @@ fn display(u: &mut Screen, event: Event) {
         }
         Event::ToolCompleted(name) => u.tool(&name, true),
         Event::CommandExecuted(cmd) => u.add(true, &cmd),
+        Event::Applied(path) => u.info(format!("Applied   {path}   ·   /undo to reverse")),
         Event::ProposalWithdrawn(path) => u.info(format!("Withdrawn   {path}")),
         Event::FileModified(path) => u.info(format!("Staged   {path}   ·   /diff to review")),
         Event::PermissionRequested(_) => u.info("Native request blocked"),
@@ -83,7 +85,9 @@ fn help() -> String {
         "
 /provider NAME [MODEL]    /models antigravity    /usage NAME
 /route POLICY    /memory CATEGORY TEXT    /sessions SEARCH
-Review with tropical diff and approve one path at a time using tropical apply.
+/permissions plan | ask | auto-edit | auto | full | reset
+Shift-Tab cycles ordinary profiles. /approve reviews the next operation.
+Effort uses each provider’s native default.
 
 # Keys
 Ctrl-P models   Ctrl-R sessions   Ctrl-T tools   Ctrl-J newline
@@ -91,6 +95,59 @@ Ctrl-G copy reply (OSC 52)   Ctrl-Y insert reply   Ctrl-A/E line start/end
 Up/down history   Tab complete   Esc cancel   PgUp/Dn scroll   Ctrl-End follow",
     );
     text
+}
+
+fn review(u: &mut Screen, p: &Project, ws: &mut Workspace) -> Result<bool> {
+    let Some(id) = ws.id else { return Ok(false) };
+    let s = open(p)?.get(Some(id))?;
+    if matches!(s.status.as_str(), "complete" | "paused")
+        && let Some(op) = s.operation()
+    {
+        u.review(approval::review(p, &s, &op)?);
+        let digest = s.rule(p, &op)?;
+        ws.review = Some((id, op, digest));
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn permissions(u: &mut Screen, p: &Project, ws: &mut Workspace, arg: &str) -> Result<()> {
+    let mode = match arg {
+        "" => {
+            u.pick(
+                "Permissions",
+                [
+                    ("Plan       Inspect and analyze", "plan"),
+                    ("Ask        Review changes and commands", "ask"),
+                    ("Auto-edit  Apply clean selected edits", "auto-edit"),
+                    ("Auto       Also run configured tasks", "auto"),
+                    ("Full       Isolated commands · confirm", "full"),
+                    ("Reset      Clear trust and saved approvals", "reset"),
+                ]
+                .into_iter()
+                .map(|(name, key)| (name.into(), format!("/permissions {key}")))
+                .collect(),
+            );
+            return Ok(());
+        }
+        "cycle" => u.permission.next(),
+        "reset" => Permission::Ask,
+        _ => arg.parse().map_err(anyhow::Error::msg)?,
+    };
+    if mode == Permission::Full || (mode > Permission::Ask && !open(p)?.preference(p)?.1) {
+        let grant = if mode == Permission::Full {
+            "Full access for this conversation. Allow broad isolated commands. Never saved."
+        } else {
+            "Remember this profile for these workspace boundaries."
+        };
+        ws.selection = Some(mode);
+        u.confirm(format!("Trust {} for {mode}?\n{grant}\nSelected files   {}\nAuthorized edits apply directly. Review dirty files and network requests.",u.cwd,p.config.files.join(", ")));
+    } else {
+        approval::select(p, ws.id, mode, false, arg == "reset")?;
+        u.permission = mode;
+        u.notice(format!("{mode} · Shift-Tab to cycle"))
+    }
+    Ok(())
 }
 
 async fn command(
@@ -105,8 +162,34 @@ async fn command(
     let mut db = open(p)?;
     match cmd {
         "/help" => u.say(help()),
+        "/permissions" => permissions(u, p, ws, arg)?,
+        "/plan" => permissions(u, p, ws, "plan")?,
+        "/auto" => permissions(u, p, ws, "auto")?,
+        "/approve" => {
+            if !review(u, p, ws)? {
+                permissions(u, p, ws, "ask")?;
+            }
+        }
+        "/undo" | "/restore" | "/changes" => {
+            let id = ws
+                .id
+                .ok_or_else(|| anyhow::anyhow!("Open a session first"))?;
+            if cmd == "/changes" {
+                u.say(db.get(Some(id))?.changes(false))
+            } else {
+                ensure!(u.permission != Permission::Plan, "Plan is read-only");
+                u.info(approval::recover(
+                    p,
+                    Some(id),
+                    true,
+                    cmd == "/restore",
+                    (!arg.is_empty()).then_some(arg),
+                )?)
+            }
+        }
         "/new" => {
             ws.id = None;
+            u.permission = db.preference(p)?.0;
             u.session = false;
             u.recall(std::iter::empty());
             u.last_answer.clear();
@@ -191,6 +274,9 @@ async fn command(
                 ws.provider = None;
                 u.model = None;
             }
+            if ws.id != Some(s.id) || cmd == "/switch" {
+                u.permission = approval::effective(p, &db, Some(&s))?;
+            }
             ws.id = Some(s.id);
             u.clear();
             u.last_answer.clear();
@@ -222,12 +308,17 @@ async fn command(
                         .unwrap_or("Native default")
                 );
             }
+            if s.status == "paused" {
+                review(u, p, ws)?;
+                return Ok(None);
+            }
             if cmd == "/resume" && s.status != "complete" {
                 if ws.candidate(p, &s.current)?.is_none() {
                     ws.picker(u, p, true)?;
                     return Ok(None);
                 }
                 return Ok(Some(Request {
+                    permission: u.permission,
                     id: ws.id,
                     autonomous: None,
                     message: None,
@@ -270,18 +361,7 @@ async fn command(
                     db.append(&mut s, Event::CheckpointCreated(hash))?;
                     u.say("@ Checkpoint saved")
                 }
-                "/diff" => {
-                    if s.files.proposed.is_empty() {
-                        u.say("No proposed changes")
-                    } else {
-                        let approval = s.files.approval()?;
-                        let diff = s.files.diff();
-                        u.say(format!(
-                            "{diff}\nReview with tropical diff {}\nApproval {approval}",
-                            s.id
-                        ))
-                    }
-                }
+                "/diff" => u.say(s.changes(true)),
                 "/handoff" => u.say(s.handoff()?),
                 "/context" => u.say(s.context_summary()?),
                 "/history" => {
@@ -335,6 +415,11 @@ async fn command(
             };
             if let Some(id) = ws.id {
                 let state = db.get(Some(id))?;
+                if state.status == "paused" {
+                    u.restore(line);
+                    review(u, p, ws)?;
+                    return Ok(None);
+                }
                 if matches!(state.status.as_str(), "running" | "interrupted")
                     || !state.active.is_empty()
                 {
@@ -351,6 +436,7 @@ async fn command(
                 u.model.as_deref().unwrap_or("Native default")
             );
             return Ok(Some(Request {
+                permission: u.permission,
                 id: ws.id,
                 autonomous: None,
                 message: Some(line.into()),
@@ -377,12 +463,17 @@ fn start(u: &mut Screen, p: &Project, ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
-pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
+pub async fn launch(
+    mut p: Project,
+    load: Option<Uuid>,
+    selection: Option<Permission>,
+) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
         "Interactive terminal required. Use tropical --help for CLI commands."
     );
     let mut u = Screen::default();
+    u.permission = open(&p)?.preference(&p)?.0;
     metadata(&mut u, &p)?;
     let mut term = Terminal::start();
     u.active = "Checking sign-ins…".into();
@@ -405,6 +496,13 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
         }
     } else {
         start(&mut u, &p, &ws)?;
+    }
+    if let Some(mode) = selection {
+        if mode == Permission::Full {
+            u.permission = mode
+        } else {
+            permissions(&mut u, &p, &mut ws, &mode.to_string().to_lowercase())?;
+        }
     }
     let (tx, mut events) = mpsc::unbounded_channel();
     let mut busy = None::<(watch::Sender<bool>, tokio::task::JoinHandle<Result<Uuid>>)>;
@@ -432,7 +530,11 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
                         u.model = None;
                     }
                     u.mood = Mood::Success;
-                    u.notice("Turn complete")
+                    u.notice(if open(&p)?.get(ws.id)?.operation().is_some() {
+                        "Turn complete · /approve to review"
+                    } else {
+                        "Turn complete"
+                    })
                 }
                 Err(e) => {
                     u.mood = Mood::Error;
@@ -476,6 +578,12 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
                 }
             }
             metadata(&mut u, &p)?;
+            if ws.id.is_some()
+                && open(&p)?.get(ws.id)?.status == "paused"
+                && let Err(e) = review(&mut u, &p, &mut ws)
+            {
+                u.notice(e.to_string());
+            }
         }
         match term.read(&mut u, busy.is_some())? {
             Action::Exit => break,
@@ -496,8 +604,36 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
                 }
                 ws.picker(&mut u, &p, setup)?;
             }
+            Action::Decision(decision, instructions) => {
+                if let Some((id, op, digest)) = ws.review.take() {
+                    u.notice("Checking operation…");
+                    term.paint(&mut u)?;
+                    match approval::decide(&p, id, op, &digest, decision, &instructions).await {
+                        Ok(()) => {
+                            u.info(if decision == "reject" {
+                                "Request rejected"
+                            } else {
+                                "Operation approved · /changes"
+                            });
+                            u.notice("Decision saved");
+                            if let Err(e) = review(&mut u, &p, &mut ws) {
+                                u.notice(e.to_string())
+                            }
+                        }
+                        Err(e) => u.notice(e.to_string()),
+                    }
+                }
+            }
             Action::Confirm => {
-                if let Err(e) = ws.approve(&mut u, &mut p) {
+                if let Some(mode) = ws.selection.take() {
+                    match approval::select(&p, ws.id, mode, true, false) {
+                        Ok(()) => {
+                            u.permission = mode;
+                            u.notice(format!("{mode} enabled"));
+                        }
+                        Err(e) => u.notice(e.to_string()),
+                    }
+                } else if let Err(e) = ws.approve(&mut u, &mut p) {
                     u.notice(e.to_string())
                 }
             }
@@ -507,6 +643,7 @@ pub async fn launch(mut p: Project, load: Option<Uuid>) -> Result<()> {
                     unreachable!()
                 };
                 ws.pending = None;
+                ws.selection = None;
                 u.notice("");
                 u.mood = Mood::Idle;
 

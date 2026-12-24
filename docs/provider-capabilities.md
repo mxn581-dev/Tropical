@@ -1,5 +1,7 @@
 # Provider capabilities for 0.3.0
 
+See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
+
 See the [December 23 live audit and filtered event extracts](field-check.md). The first two attempts used the existing 0.2.0 binary and the third used the 0.3.0 development build. All automated integration tests use stand-ins on a private PATH.
 
 |Capability|Claude Code 2.1.352|Codex 0.180.0|Qwen Code 0.30.3|Antigravity 1.6.3|

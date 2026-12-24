@@ -14,3 +14,5 @@ mod store;
 pub use store::*;
 mod router;
 pub use router::*;
+mod permissions;
+pub use permissions::*;

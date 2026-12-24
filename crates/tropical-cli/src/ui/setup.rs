@@ -33,6 +33,8 @@ pub struct Workspace {
     pub id: Option<Uuid>,
     pub provider: Option<Provider>,
     pub pending: Option<Grant>,
+    pub selection: Option<Permission>,
+    pub review: Option<(Uuid, Operation, String)>,
 }
 
 pub struct Grant {

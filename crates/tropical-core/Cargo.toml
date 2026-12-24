@@ -15,3 +15,6 @@ regex.workspace = true
 tempfile.workspace = true
 blake3.workspace = true
 similar.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

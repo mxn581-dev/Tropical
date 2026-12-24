@@ -34,6 +34,10 @@ pub struct Screen {
     pub model: Option<String>,
     pub cwd: String,
     pub route: String,
+    pub permission: tropical_core::Permission,
+    review: Option<String>,
+    review_top: u16,
+    instructions: Option<String>,
     pub notice: String,
     confirmation: Option<String>,
     command_index: usize,
@@ -60,6 +64,7 @@ pub enum Action {
     Submit(String),
     Setup(String),
     Confirm,
+    Decision(&'static str, String),
     Refresh(bool),
     Exit,
     Cancel,
@@ -108,7 +113,9 @@ impl Terminal {
                 }
                 u.refresh();
             }
-            Event::Paste(s) if u.picker.is_none() && u.confirmation.is_none() => {
+            Event::Paste(s)
+                if u.picker.is_none() && u.confirmation.is_none() && u.review.is_none() =>
+            {
                 u.command_index = 0;
                 u.insert(&clean(&s.replace("\r\n", "\n").replace('\r', "\n")));
                 u.dirty = true;
@@ -117,6 +124,62 @@ impl Terminal {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 u.dirty = true;
                 let ctrl = k.modifiers.contains(Mod::CONTROL);
+                if u.review.is_some() {
+                    if k.code == Key::Esc || (ctrl && k.code == Key::Char('c')) {
+                        u.review = None;
+                        u.instructions = None;
+                        return Ok(Action::Tick);
+                    }
+                    if let Some(t) = u.instructions.as_mut() {
+                        match k.code {
+                            Key::Char(c) if !ctrl && t.len() < 512 => t.push(c),
+                            Key::Backspace => {
+                                t.pop();
+                            }
+                            Key::Enter if !t.trim().is_empty() => {
+                                u.review = None;
+                                return Ok(Action::Decision(
+                                    "reject",
+                                    u.instructions.take().unwrap(),
+                                ));
+                            }
+                            _ => (),
+                        }
+                        return Ok(Action::Tick);
+                    }
+                    let size = self.0.size()?;
+                    let max = render::review_scroll(
+                        size.width,
+                        size.height,
+                        u.review.as_deref().unwrap(),
+                    );
+                    let choice = match k.code {
+                        Key::Char('1') => "once",
+                        Key::Char('2') => "session",
+                        Key::Char('3') => "workspace",
+                        Key::Char('4') => "reject",
+                        _ => {
+                            match k.code {
+                                Key::Char('5') => u.instructions = Some(String::new()),
+                                Key::PageUp | Key::Up => {
+                                    u.review_top = u.review_top.saturating_sub(5)
+                                }
+                                Key::PageDown | Key::Down => {
+                                    u.review_top = u.review_top.saturating_add(5).min(max)
+                                }
+                                _ => (),
+                            }
+                            return Ok(Action::Tick);
+                        }
+                    };
+                    if choice == "reject"
+                        || (u.review_top >= max && size.width >= 56 && size.height >= 15)
+                    {
+                        u.review = None;
+                        return Ok(Action::Decision(choice, String::new()));
+                    }
+                    return Ok(Action::Tick);
+                }
                 if u.confirmation.is_some() {
                     match k.code {
                         Key::Char('y' | 'Y')
@@ -133,6 +196,9 @@ impl Terminal {
                         _ => (),
                     }
                     return Ok(Action::Tick);
+                }
+                if k.code == Key::BackTab && !busy && u.picker.is_none() {
+                    return Ok(Action::Submit("/permissions cycle".into()));
                 }
                 if u.picker.is_some() {
                     if ctrl
@@ -282,6 +348,12 @@ impl Terminal {
     }
 }
 impl Screen {
+    pub fn review(&mut self, text: String) {
+        self.review = Some(clean(&text));
+        self.review_top = 0;
+        self.instructions = None;
+        self.refresh()
+    }
     pub fn confirm(&mut self, text: String) {
         self.confirmation = Some(text);
         self.refresh()

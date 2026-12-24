@@ -1,4 +1,6 @@
+mod approval;
 mod engine;
+mod runner;
 mod ui;
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
@@ -14,11 +16,49 @@ use uuid::Uuid;
     about = "Local coding sessions across agent CLIs"
 )]
 struct Cli {
+    /// Read-only analysis
+    #[arg(long,global=true,conflicts_with_all=["permissions","auto","auto_edit"])]
+    plan: bool,
+    /// Apply authorized edits in a trusted workspace
+    #[arg(long,global=true,conflicts_with_all=["permissions","auto"])]
+    auto_edit: bool,
+    /// Auto profile. With run, also use bounded unattended execution
+    #[arg(long, global = true, conflicts_with = "permissions")]
+    auto: bool,
+    /// plan, ask, auto-edit, auto or full (interactive confirmation)
+    #[arg(long, global = true)]
+    permissions: Option<Permission>,
     #[command(subcommand)]
     command: Option<Action>,
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Trust the current workspace and its configured boundaries
+    Trust,
+    /// Forget trust, approval rules and the workspace default
+    Reset,
+    /// Inspect an operation or decide using the displayed digest
+    Review {
+        id: Option<Uuid>,
+        #[arg(long,value_parser=["once","session","workspace","reject"],requires="digest")]
+        decision: Option<String>,
+        #[arg(long)]
+        digest: Option<String>,
+        #[arg(long)]
+        instructions: Option<String>,
+    },
+    /// List applied and staged changes
+    Changes { id: Option<Uuid> },
+    /// Reconcile an interrupted write against its checkpoint
+    Recover { id: Option<Uuid> },
+    /// Undo the latest Tropical write
+    Undo { id: Option<Uuid> },
+    /// Restore Tropical writes for a path or the entire session
+    Restore {
+        id: Option<Uuid>,
+        #[arg(long)]
+        path: Option<String>,
+    },
     /// Create a project policy with all providers disabled
     Init,
     /// Probe installed CLI versions without submitting a task
@@ -58,9 +98,6 @@ enum Action {
         /// Model ID in this provider's configured models list
         #[arg(long, requires = "provider")]
         model: Option<String>,
-        /// Bounded tool-free work with project automation limits
-        #[arg(long, conflicts_with = "overnight")]
-        auto: bool,
         /// Use the overnight wall-time bound
         #[arg(long)]
         overnight: bool,
@@ -79,7 +116,7 @@ enum Action {
         reviewed: bool,
         #[arg(long)]
         message: Option<String>,
-        /// Permit Codex native read-only commands for this one explicit follow-up
+        /// Request read-only Codex analysis. Native command execution stays disabled
         #[arg(long,requires_all=["provider","message"])]
         read_only_commands: bool,
     },
@@ -162,27 +199,127 @@ async fn submit(p: &Project, request: Request) -> Result<()> {
 async fn main() -> Result<()> {
     let args = Cli::parse();
     let mut p = Project::open()?;
+    let mut selection = if args.plan {
+        Some(Permission::Plan)
+    } else if args.auto_edit {
+        Some(Permission::AutoEdit)
+    } else if args.auto {
+        Some(Permission::Auto)
+    } else {
+        args.permissions
+    };
+    if let Some(mode) = selection {
+        ensure!(
+            matches!(
+                args.command,
+                None | Some(Action::Run { .. } | Action::Resume { .. })
+            ),
+            "permission flags are for run, resume or interactive use"
+        );
+        let (_, trusted) = open(&p)?.preference(&p)?;
+        if mode == Permission::Full {
+            ensure!(
+                trusted,
+                "review the project and run tropical trust before enabling Full access"
+            );
+            ensure!(
+                std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+                "Full access requires an interactive confirmation"
+            );
+            println!(
+                "Full access in {} · selected writes and arbitrary isolated commands. Type FULL to confirm.",
+                clean(&p.root.display().to_string())
+            );
+            let mut answer = String::new();
+            std::io::stdin().read_line(&mut answer)?;
+            ensure!(answer.trim() == "FULL", "Full access cancelled");
+        } else if mode == Permission::Auto
+            && !trusted
+            && args.auto
+            && matches!(args.command, Some(Action::Run { .. }))
+        {
+            eprintln!(
+                "Untrusted workspace · bounded proposals only · tropical trust to enable automatic writes"
+            );
+            selection = None;
+        } else if trusted || mode <= Permission::Ask {
+            approval::select(&p, None, mode, false, false)?;
+        } else {
+            ensure!(
+                args.command.is_none(),
+                "workspace trust required · tropical trust"
+            );
+        }
+    }
     match args.command {
+        Some(Action::Trust | Action::Reset) => {
+            let reset = matches!(args.command, Some(Action::Reset));
+            let mode = if reset {
+                Permission::Ask
+            } else {
+                open(&p)?.preference(&p)?.0
+            };
+            approval::select(&p, None, mode, true, reset)?;
+            println!("{} · {mode} · trusted {}", p.root.display(), !reset);
+        }
+        Some(Action::Review {
+            id,
+            decision,
+            digest,
+            instructions,
+        }) => {
+            let s = open(&p)?.get(id)?;
+            let op = s
+                .operation()
+                .ok_or_else(|| anyhow::anyhow!("nothing pending"))?;
+            if let Some(choice) = decision {
+                approval::decide(
+                    &p,
+                    s.id,
+                    op,
+                    digest.as_deref().unwrap_or_default(),
+                    &choice,
+                    instructions.as_deref().unwrap_or_default(),
+                )
+                .await?;
+            } else {
+                println!(
+                    "{}\nUse tropical review {} --decision once|session|workspace|reject [--instructions TEXT] --digest {}",
+                    clean(&approval::review(&p, &s, &op)?),
+                    s.id,
+                    s.rule(&p, &op)?
+                );
+            }
+        }
+        Some(Action::Changes { id }) => print!("{}", open(&p)?.get(id)?.changes(false)),
+        Some(Action::Undo { id }) => println!("{}", approval::recover(&p, id, true, false, None)?),
+        Some(Action::Restore { id, path }) => println!(
+            "{}",
+            approval::recover(&p, id, true, true, path.as_deref())?
+        ),
+        Some(Action::Recover { id }) => {
+            println!("{}", approval::recover(&p, id, false, false, None)?)
+        }
         Some(Action::Version) => println!("Tropical {}", env!("CARGO_PKG_VERSION")),
         Some(Action::Init) => {
             p.save(true)?;
             println!("Created {} · all providers disabled", p.path().display());
         }
         Some(Action::Doctor | Action::Providers) => tropical_providers::doctor(&p.config).await,
-        None => ui::launch(p, None).await?,
+        None => ui::launch(p, None, selection).await?,
         Some(Action::Config) => println!("{}\n{}", p.path().display(), clean(&p.render()?)),
         Some(Action::Run {
             provider,
             model,
             task,
-            auto,
             overnight,
         }) => {
             submit(
                 &p,
                 Request {
                     id: None,
-                    autonomous: (auto || overnight).then_some(overnight),
+                    permission: selection.unwrap_or(open(&p)?.preference(&p)?.0),
+                    autonomous: (args.auto || overnight).then_some(overnight),
                     provider,
                     model,
                     message: Some(task),
@@ -208,7 +345,7 @@ async fn main() -> Result<()> {
                 && db.list()?.is_empty()
             {
                 if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-                    return ui::launch(p, None).await;
+                    return ui::launch(p, None, selection).await;
                 }
                 println!("No saved conversations yet. Launch tropical to start one.");
                 return Ok(());
@@ -217,7 +354,7 @@ async fn main() -> Result<()> {
             let id = state.id;
             if state.status == "complete" && message.is_none() && provider.is_none() {
                 if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-                    return ui::launch(p, Some(id)).await;
+                    return ui::launch(p, Some(id), selection).await;
                 }
                 println!("{}\nUse --message for a follow-up", state.summary());
                 return Ok(());
@@ -226,7 +363,8 @@ async fn main() -> Result<()> {
                 &p,
                 Request {
                     id: Some(id),
-                    autonomous: None,
+                    permission: selection.unwrap_or(approval::effective(&p, &db, Some(&state))?),
+                    autonomous: args.auto.then_some(false),
                     provider,
                     model,
                     message,
@@ -255,6 +393,8 @@ async fn main() -> Result<()> {
             } else {
                 println!("{}", db.get(None)?.summary())
             }
+            let (mode, trusted) = db.preference(&p)?;
+            println!("Permissions · {mode} · trusted {trusted}");
             println!("{}", local_usage(&p, &db, None)?);
         }
         Some(Action::Route { value }) => {
@@ -314,22 +454,20 @@ async fn main() -> Result<()> {
             let s = open(&p)?.get(id)?;
             println!(
                 "{}\nSession {}\nApproval {}",
-                s.files.diff(),
+                s.changes(true),
                 s.id,
                 s.files.approval()?
             )
         }
         Some(Action::Apply { id, path, approve }) => {
-            let mut db = open(&p)?;
-            let _guard = writer(&p)?;
-            let mut s = db.get(Some(id))?;
+            let s = open(&p)?.get(Some(id))?;
             ensure!(
-                s.status == "complete",
-                "only completed tasks can be applied"
+                approve == s.files.approval()?,
+                "review the current diff before approval"
             );
-            engine::verify(&p, &s)?;
-            s.files.apply(&p.root, &p.config, &path, &approve)?;
-            db.append(&mut s, Event::Applied(path))?;
+            let op = Operation::Edit(path);
+            let key = s.rule(&p, &op)?;
+            approval::decide(&p, id, op, &key, "once", "").await?;
         }
         Some(Action::Note { id, category, text }) => {
             let mut db = open(&p)?;

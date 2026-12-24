@@ -7,6 +7,12 @@ use tokio::{
 };
 use tropical_core::{Event, Failure};
 pub trait Adapter {
+    fn command_report(&self, _: &Value) -> bool {
+        false
+    }
+    fn scratch_event(&self, _: &Value) -> bool {
+        false
+    }
     fn args(&self) -> Vec<&'static str>;
     fn unattended_args(&self) -> anyhow::Result<Vec<&'static str>> {
         anyhow::bail!("no unattended adapter")
@@ -29,6 +35,8 @@ pub struct Stream {
 pub struct Job<'a> {
     pub exe: &'a Path,
     pub unattended: bool,
+    pub review_scratch: bool,
+    pub allow_reported_commands: bool,
     pub model: Option<&'a str>,
     pub cwd: &'a Path,
     pub prompt: &'a str,
@@ -88,15 +96,15 @@ pub async fn execute(
                 return Ok(Some(Failure::Malformed));
             }
             for event in adapter.translate(&v, &mut stream) {
-                if job.unattended
+                if (job.unattended
+                    || !((job.allow_reported_commands && adapter.command_report(&v))
+                        || (job.review_scratch && adapter.scratch_event(&v))))
                     && matches!(
                         event,
                         Event::ToolStarted(_) | Event::ToolCompleted(_) | Event::CommandExecuted(_)
                     )
                 {
-                    emit(Event::PermissionRequested(
-                        "unattended tools blocked".into(),
-                    ))?;
+                    emit(Event::PermissionRequested("native tools blocked".into()))?;
                     return Ok(Some(Failure::Denied));
                 }
                 let deny = matches!(event, Event::PermissionRequested(_));
@@ -149,6 +157,8 @@ async fn hangs_are_bounded() {
     let job = Job {
         exe: Path::new("/bin/sleep"),
         unattended: false,
+        review_scratch: false,
+        allow_reported_commands: false,
         model: None,
         cwd: Path::new("/tmp"),
         prompt: "",

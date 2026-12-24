@@ -987,8 +987,10 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "serde_json",
  "signal-hook",
+ "tempfile",
  "tokio",
  "tropical-core",
  "tropical-providers",
@@ -1002,6 +1004,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "libc",
  "regex",
  "rusqlite",
  "serde",

@@ -112,7 +112,10 @@ fn editor(f: &mut Frame, r: Rect, u: &Screen) {
     )
 }
 fn rows(s: &str, w: u16) -> u16 {
-    Paragraph::new(s).wrap(Wrap { trim: false }).line_count(w) as u16
+    Paragraph::new(s)
+        .wrap(Wrap { trim: false })
+        .line_count(w)
+        .min(u16::MAX as usize) as u16
 }
 fn palette(f: &mut Frame, r: Rect, u: &Screen) {
     let items = u.commands();
@@ -141,7 +144,7 @@ fn overlay(f: &mut Frame, r: Rect, p: &Picker) {
     let height = if providers {
         (items.len() as u16).clamp(4, 7) * 3 + 8
     } else {
-        (items.len() as u16).clamp(5, 12) + 6
+        (items.len() as u16).clamp(5, 12) + 7
     };
     let r = center(r, 74, height);
     f.render_widget(Block::new().bg(color(PANEL)), r);
@@ -216,7 +219,13 @@ fn overlay(f: &mut Frame, r: Rect, p: &Picker) {
         );
         line.push(span(
             label,
-            if selected {
+            if let Some(mode) = item
+                .command
+                .strip_prefix("/permissions ")
+                .and_then(|m| m.parse().ok())
+            {
+                permission_color(mode)
+            } else if selected {
                 MINT
             } else if item.blocked {
                 MUTED
@@ -301,7 +310,7 @@ fn confirm(f: &mut Frame, area: Rect, body: &str) {
         band(r, y, size),
     );
     f.render_widget(
-        Line::from(span("Y  confirm and save     Esc  cancel", MANGO).bold()),
+        Line::from(span("Y  confirm     Esc  cancel", MANGO).bold()),
         band(r, r.height.saturating_sub(1), 1),
     );
 }
@@ -375,18 +384,111 @@ fn markdown(line: &str, code: &mut bool) -> Line<'static> {
     }
     Line::from(spans)
 }
+fn permission_color(mode: tropical_core::Permission) -> ratatui::style::Color {
+    use tropical_core::Permission::*;
+    match mode {
+        Plan => BLUE,
+        Ask => PAPER,
+        AutoEdit => MINT,
+        Auto => MANGO,
+        Full => CORAL,
+    }
+}
+fn status(u: &Screen, width: u16) -> Line<'static> {
+    let tint = permission_color(u.permission);
+    let mode = u.permission.to_string();
+    let suffix = format!(" · {}", u.route);
+    let effort = " · Default effort · ";
+    let reserved = effort.width() + mode.width() + suffix.width();
+    if width as usize <= reserved + 6 {
+        return Line::from(span(mode, tint).bold());
+    }
+    Line::from(vec![
+        span(fit(&u.active, width - reserved as u16), MINT),
+        span(effort, MUTED),
+        span(mode, tint).bold(),
+        span(suffix, MUTED),
+    ])
+}
+pub(super) fn review_scroll(w: u16, h: u16, text: &str) -> u16 {
+    rows(text, w.saturating_sub(8).max(1)).saturating_sub(h.saturating_sub(10))
+}
+fn review(f: &mut Frame, r: Rect, u: &Screen, text: &str) {
+    if r.width < 52 || r.height < 13 {
+        f.render_widget(Line::from(span("Enlarge to review · Esc cancel", MANGO)), r);
+        return;
+    }
+    f.render_widget(Block::new().bg(color(PANEL)), r);
+    let r = r.inner(Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    f.render_widget(
+        Line::from(span("Review operation", MINT).bold()),
+        band(r, 0, 1),
+    );
+    let top = review_scroll(f.area().width, f.area().height, text);
+    let body = band(r, 2, r.height.saturating_sub(6));
+    let lines = text
+        .split('\n')
+        .map(|s| {
+            Line::from(span(
+                s,
+                if s.starts_with('+') {
+                    MINT
+                } else if s.starts_with('-') {
+                    CORAL
+                } else {
+                    PAPER
+                },
+            ))
+        })
+        .collect::<Vec<_>>();
+    f.render_widget(
+        Paragraph::new(lines)
+            .wrap(Wrap { trim: false })
+            .scroll((u.review_top.min(top), 0)),
+        body,
+    );
+    let y = r.height - 3;
+    if let Some(t) = &u.instructions {
+        f.render_widget(
+            Line::from(span(
+                "Reject with instructions · Enter send · Esc cancel",
+                CORAL,
+            )),
+            band(r, y, 1),
+        );
+        f.render_widget(
+            Paragraph::new(format!("{t}▏")).wrap(Wrap { trim: false }),
+            band(r, y + 1, 2),
+        );
+    } else {
+        let scroll = if u.review_top < top {
+            "↓  Read to end to allow · PgUp/Dn scroll"
+        } else {
+            "1  Allow once    2  Session    3  Workspace"
+        };
+        f.render_widget(Line::from(span(scroll, MANGO).bold()), band(r, y, 1));
+        f.render_widget(
+            Line::from(span("4  Reject    5  Reject with instructions", CORAL)),
+            band(r, y + 1, 1),
+        );
+        f.render_widget(
+            Line::from(span("Exact matches only    Esc  defer", MUTED)),
+            band(r, y + 2, 1),
+        );
+    }
+}
 fn conversation(f: &mut Frame, r: Rect, u: &Screen) {
     pair(
         f,
         band(r, 0, 1),
-        Line::from(vec![
-            span("Tropical", MINT).bold(),
-            span("    ", PAPER),
-            span(fit(&u.active, r.width.saturating_sub(14)), PAPER),
-        ]),
+        Line::from(vec![span("Tropical", MINT).bold(), span("    ", PAPER)]),
         &u.cwd,
     );
-    let body = band(r, 2, r.height.saturating_sub(2));
+    f.render_widget(status(u, r.width), band(r, 1, 1));
+    let body = band(r, 3, r.height.saturating_sub(3));
     let mut visible = u
         .lines
         .iter()
@@ -435,13 +537,23 @@ pub fn draw(f: &mut Frame, u: &Screen) {
     let area = f.area();
     f.render_widget(Block::new().bg(color(BG)).fg(color(PAPER)), area);
     if area.width < 28 || area.height < 10 {
-        f.render_widget(Line::from("Tropical · enlarge terminal"), area);
+        f.render_widget(status(u, area.width), area);
         return;
     }
     let area = area.inner(Margin {
         horizontal: 2,
         vertical: 1,
     });
+    if u.confirmation.is_some() || u.review.is_some() || u.picker.is_some() {
+        f.render_widget(
+            status(u, area.width),
+            Rect::new(area.x, f.area().height - 1, area.width, 1),
+        );
+    }
+    if let Some(text) = &u.review {
+        review(f, area, u, text);
+        return;
+    }
     if let Some(body) = &u.confirmation {
         confirm(f, area, body);
         return;
@@ -508,12 +620,7 @@ pub fn draw(f: &mut Frame, u: &Screen) {
         "Ctrl-P models    Ctrl-T tools    /help"
     };
     if welcome {
-        pair(
-            f,
-            band(r, y, 1),
-            span(format!("  {}", fit(&u.active, w / 2)), MINT),
-            &u.cwd,
-        );
+        pair(f, band(r, y, 1), status(u, w), &u.cwd);
         if extra > 0 {
             f.render_widget(
                 Line::from(span("  Recent", MUTED).bold()),

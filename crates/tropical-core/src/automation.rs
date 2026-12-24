@@ -25,6 +25,22 @@ pub enum Check {
     NoTrailingSpace,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskKind {
+    Build,
+    Test,
+    Lint,
+    Format,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    pub category: TaskKind,
+    pub argv: Vec<String>,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Automation {
@@ -37,6 +53,8 @@ pub struct Automation {
     pub directories: Vec<String>,
     pub providers: Vec<Provider>,
     pub commands: Vec<Category>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<Task>,
     pub stop_on: Vec<Stop>,
     pub require: Vec<Check>,
 }
@@ -51,6 +69,7 @@ impl Default for Automation {
             checkpoint_every: 1,
             directories: vec![".".into()],
             providers: ALL.to_vec(),
+            tasks: vec![],
             commands: vec![Category::Inspect, Category::Propose, Category::Verify],
             stop_on: vec![],
             require: vec![Check::Nonempty],
@@ -78,6 +97,9 @@ impl Automation {
                     .all(|s| !s.is_empty() && !s.starts_with('.') && !s.contains(['\\', ':']))),
             "invalid automation directory"
         );
+        for task in &self.tasks {
+            crate::validate_command(&task.argv)?;
+        }
         Ok(())
     }
     pub fn allows(&self, file: &str) -> bool {

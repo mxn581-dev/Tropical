@@ -43,6 +43,28 @@ if name=="qwen":
     assert "qwen-subscription" in sys.argv
 if name=="claude":
     assert "--restricted" in sys.argv and "--include-partial-messages" in sys.argv
+if mode=="operation":
+    if name=="codex":
+        assert "shell_tool" in sys.argv and 'approval_policy="never"' in sys.argv
+    if name=="qwen":
+        assert "--safe-mode" in sys.argv and sys.argv[sys.argv.index("--max-tool-calls")+1]=="0"
+    if name=="claude":
+        assert sys.argv[sys.argv.index("--tools")+1]=="" and "dontAsk" in sys.argv
+    if name=="agy":
+        assert "--sandbox" in sys.argv and "command(*)" in sys.argv[sys.argv.index("--settings")+1]
+        prompt=json.loads(prompt)["message"]["content"]
+    package=json.loads(prompt.split("\n",1)[1])
+    assert package["permissions"]==os.environ["PROFILE"]
+    text=os.environ["OPERATION"]
+    if name=="codex":
+        send(type="item.completed",item=dict(type="agent_message",text=text))
+        send(type="turn.completed")
+    elif name=="agy":
+        send(event="result",result={"status":"SUCCESS","response":text})
+    else:
+        send(type="assistant",message=dict(content=[dict(type="text",text=text)]))
+        send(type="result",subtype="success",result=text,is_error=False)
+    sys.exit()
 if mode in ("sequence","interrupt_sequence"):
     state=json.loads(prompt.split("\n",1)[1])
     n=int(state["current"].split()[-1])

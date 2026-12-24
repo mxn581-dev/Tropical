@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" font-family="DejaVu Sans Mono,monospace" font-size="16" xml:space="preserve">
+<rect width="1000" height="630" fill="#101617"/>
+<rect x="20" y="21" width="960" height="21" fill="#192224"/>
+<rect x="20" y="42" width="20" height="21" fill="#192224"/>
+<rect x="40" y="42" width="160" height="21" fill="#192224"/>
+<text x="40" y="58" textLength="160" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="bold">Review operation</text>
+<rect x="200" y="42" width="780" height="21" fill="#192224"/>
+<rect x="20" y="63" width="960" height="21" fill="#192224"/>
+<rect x="20" y="84" width="960" height="21" fill="#192224"/>
+<text x="20" y="100" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  claude · Ask                                                                                  </text>
+<rect x="20" y="105" width="960" height="21" fill="#192224"/>
+<text x="20" y="121" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  Dirty, unverified or destructive replacement · allow once only                                </text>
+<rect x="20" y="126" width="960" height="21" fill="#192224"/>
+<text x="20" y="142" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  Project   /tmp/tmpoj16ksex/papaya                                                             </text>
+<rect x="20" y="147" width="960" height="21" fill="#192224"/>
+<text x="20" y="163" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  Directory   workspace                                                                         </text>
+<rect x="20" y="168" width="960" height="21" fill="#192224"/>
+<text x="20" y="184" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  Targets   answer.py                                                                           </text>
+<rect x="20" y="189" width="960" height="21" fill="#192224"/>
+<text x="20" y="205" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  Replace   answer.py                                                                           </text>
+<rect x="20" y="210" width="20" height="21" fill="#192224"/>
+<rect x="40" y="210" width="150" height="21" fill="#192224"/>
+<text x="40" y="226" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#ff8075" font-weight="normal">--- a/answer.py</text>
+<rect x="190" y="210" width="790" height="21" fill="#192224"/>
+<rect x="20" y="231" width="20" height="21" fill="#192224"/>
+<rect x="40" y="231" width="150" height="21" fill="#192224"/>
+<text x="40" y="247" textLength="150" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">+++ b/answer.py</text>
+<rect x="190" y="231" width="790" height="21" fill="#192224"/>
+<rect x="20" y="252" width="960" height="21" fill="#192224"/>
+<text x="20" y="268" textLength="960" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="normal">  @@ -1 +1 @@                                                                                   </text>
+<rect x="20" y="273" width="20" height="21" fill="#192224"/>
+<rect x="40" y="273" width="120" height="21" fill="#192224"/>
+<text x="40" y="289" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#ff8075" font-weight="normal">-answer = 40</text>
+<rect x="160" y="273" width="820" height="21" fill="#192224"/>
+<rect x="20" y="294" width="20" height="21" fill="#192224"/>
+<rect x="40" y="294" width="120" height="21" fill="#192224"/>
+<text x="40" y="310" textLength="120" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">+answer = 42</text>
+<rect x="160" y="294" width="820" height="21" fill="#192224"/>
+<rect x="20" y="315" width="960" height="21" fill="#192224"/>
+<rect x="20" y="336" width="960" height="21" fill="#192224"/>
+<rect x="20" y="357" width="960" height="21" fill="#192224"/>
+<rect x="20" y="378" width="960" height="21" fill="#192224"/>
+<rect x="20" y="399" width="960" height="21" fill="#192224"/>
+<rect x="20" y="420" width="960" height="21" fill="#192224"/>
+<rect x="20" y="441" width="960" height="21" fill="#192224"/>
+<rect x="20" y="462" width="960" height="21" fill="#192224"/>
+<rect x="20" y="483" width="960" height="21" fill="#192224"/>
+<rect x="20" y="504" width="960" height="21" fill="#192224"/>
+<rect x="20" y="525" width="20" height="21" fill="#192224"/>
+<rect x="40" y="525" width="430" height="21" fill="#192224"/>
+<text x="40" y="541" textLength="430" lengthAdjust="spacingAndGlyphs" fill="#ffb454" font-weight="bold">1  Allow once    2  Session    3  Workspace</text>
+<rect x="470" y="525" width="510" height="21" fill="#192224"/>
+<rect x="20" y="546" width="20" height="21" fill="#192224"/>
+<rect x="40" y="546" width="400" height="21" fill="#192224"/>
+<text x="40" y="562" textLength="400" lengthAdjust="spacingAndGlyphs" fill="#ff8075" font-weight="normal">4  Reject    5  Reject with instructions</text>
+<rect x="440" y="546" width="540" height="21" fill="#192224"/>
+<rect x="20" y="567" width="20" height="21" fill="#192224"/>
+<rect x="40" y="567" width="320" height="21" fill="#192224"/>
+<text x="40" y="583" textLength="320" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal">Exact matches only    Esc  defer</text>
+<rect x="360" y="567" width="620" height="21" fill="#192224"/>
+<rect x="20" y="588" width="960" height="21" fill="#192224"/>
+<text x="20" y="625" textLength="130" lengthAdjust="spacingAndGlyphs" fill="#62e6bc" font-weight="normal">claude · demo</text>
+<text x="150" y="625" textLength="200" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal"> · Default effort · </text>
+<text x="350" y="625" textLength="30" lengthAdjust="spacingAndGlyphs" fill="#e6efed" font-weight="bold">Ask</text>
+<text x="380" y="625" textLength="90" lengthAdjust="spacingAndGlyphs" fill="#91a6a1" font-weight="normal"> · Manual</text>
+</svg>

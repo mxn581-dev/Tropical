@@ -1,5 +1,7 @@
 # Tropical terminal redesign verification
 
+See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
+
 The [terminal gallery and acceptance report](terminal.md) cover the installed redesign, including its live two-provider check and separate fixture tests. The following measurements and test counts describe earlier builds.
 
 # Earlier Tropical 0.3.0 verification

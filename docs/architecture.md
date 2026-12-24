@@ -1,5 +1,7 @@
 # Architecture decisions
 
+See the [current permission profiles, native mapping, verification limits and previews](permissions.md). The older observations below describe the builds tested at the time.
+
 ## Changes in 0.3.0
 
 The persisted session adds optional fields with Serde defaults. No database reset is needed when opening v0.2 journals. New event variants are forward additions. Preserve a separate database copy if you expect to downgrade. Filtered account observations are stored separately. The dashboard joins success, failure and model events by attempt UUID across retained project history.
